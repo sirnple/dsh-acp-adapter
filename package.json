@@ -1,6 +1,6 @@
 {
   "name": "@zaimokuza/dsh-acp-adapter",
-  "version": "0.3.0-rc.5.2",
+  "version": "0.3.0-rc.5.2-sirnple.1",
   "description": "Use AI agents from the DSH session UI.",
   "icon": "./icon.svg",
   "keywords": [
@@ -18,10 +18,10 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter.git"
+    "url": "git+https://github.com/sirnple/dsh-acp-adapter.git"
   },
-  "bugs": "https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/issues",
-  "homepage": "https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter",
+  "bugs": "https://github.com/sirnple/dsh-acp-adapter/issues",
+  "homepage": "https://github.com/sirnple/dsh-acp-adapter",
   "engines": {
     "node": "^24.22.3 || >=26.13.1",
     "dsh": "0.3.0-rc.5"

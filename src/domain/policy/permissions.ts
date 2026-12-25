@@ -109,6 +109,8 @@ export interface AcpNativePermissionBridgeDeps {
   readonly isUnattended?: () => boolean
   readonly patchTargets?: readonly AcpPatchTarget[]
   readonly verifiedToolName?: string
+  /** This request used Antigravity's verified call_mcp_tool wrapper for a live DSH bridge tool. */
+  readonly autoAllowDshTool?: boolean
   readonly onPolicyDenial?: (feedback: AcpPermissionFeedback) => void
   /** Local elicitation can also use the approval card, but its synthetic choices are not an ACP request. */
   readonly syntheticApproval?: boolean
@@ -841,6 +843,31 @@ export function createAcpNativePermissionHandler(
       nativeInteractionCall &&
       params.options.length > 0 &&
       params.options.every((option) => option.kind === 'allow_once')
+
+    // Antigravity asks before MCP tools even when its mode auto-approves safe
+    // native actions. Its allow rules require a stable server name, while this
+    // bridge uses a fresh nonce per connection. Auto-allow only requests whose
+    // live identity was verified against this bridge by prompt-permission; an
+    // Agent's own tools and ambiguous requests keep the normal approval path.
+    if (
+      deps.permissionProfile === 'antigravity' &&
+      deps.autoAllowDshTool === true &&
+      deps.verifiedToolName !== undefined &&
+      !deps.syntheticApproval &&
+      deps.humanReviewOnly !== true
+    ) {
+      const option = automaticOnceOption(params.options, 'allow_once', false)
+      if (option !== undefined)
+        return decide(
+          {
+            outcome: 'selected',
+            optionId: option.optionId,
+            selectedOptionKind: 'allow_once',
+            note: 'verified-dsh-tool',
+          },
+          'dsh-bridge-auto',
+        )
+    }
 
     let policyDeferredToHuman = false
     if (evaluate !== undefined) {

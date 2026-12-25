@@ -114,7 +114,7 @@ describe('public documentation contract', () => {
       for (const guide of [read(metadata.meta.detail), read(readme)]) expect(guide).toContain(packageSpec)
       expect(read(metadata.meta.detail)).toContain(pkg.engines.dsh)
       expect(documentationLinks(metadata.meta.detail).filter((link) => link.includes(`/${readme}#`))).toEqual([
-        `https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/v${pkg.version}/${readme}#${anchor}`,
+        `https://github.com/sirnple/dsh-acp-adapter/blob/v${pkg.version}/${readme}#${anchor}`,
       ])
     }
   }, 45_000)

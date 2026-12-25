@@ -423,6 +423,7 @@ export interface AcpPermissionDecidedAuditData {
     | 'native-approval'
     | 'external-policy'
     | 'unattended-delegation'
+    | 'dsh-bridge-auto'
     | ReviewDecisionVia
   readonly presentation?: AcpPermissionPresentation
   /**

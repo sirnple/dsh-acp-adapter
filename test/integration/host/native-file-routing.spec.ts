@@ -363,6 +363,19 @@ it.each(['claude', 'codex', 'devin', 'opencode', 'codebuddy', 'antigravity'] as 
   },
 )
 
+it('auto-approves a verified Antigravity call_mcp_tool wrapper for a live DSH tool', async () => {
+  const { run, server } = await patchApproval('antigravity')
+  const f = patchPolicy('antigravity')
+  const result = await run(
+    { ServerName: server, ToolName: 'read', Arguments: { file_path: 'package.json' } },
+    { tool: 'call_mcp_tool', title: 'MCP Tool read', kind: 'execute', handler: f.handler },
+  )
+  expect(result.result).toEqual({ outcome: 'selected', optionId: 'ok' })
+  expect(result.checks).toContain('approval-required')
+  expect(f.ask).not.toHaveBeenCalled()
+  expect(f.evaluate).not.toHaveBeenCalled()
+})
+
 it('summarizes a sandbox patch for human review without granting the requested access automatically', async () => {
   const { run, server } = await patchApproval('antigravity', await localHost(undefined, undefined, true))
   const tool = `mcp_${server}_apply_patch`
