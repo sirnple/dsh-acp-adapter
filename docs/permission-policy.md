@@ -69,7 +69,7 @@ DSH 默认使用 `ask`。`never` 会直接拒绝需要原生审批的请求。`d
 
 命令和 MCP 工具分别授权。即使 CLI 保存了 Global Allow 或 Project 规则，ACP 在新会话或重连时仍可能询问。插件不提供按项目记住命令的选项。若需人工确认，请保留 Agent 的询问规则。
 
-Antigravity 无法按连接动态写入 MCP 工具的永久免审批规则：它的 `permissions.allow` 需要精确服务器名，而本适配器的 MCP 服务器名每次连接都随机生成。因此，对 Antigravity 以 `call_mcp_tool` 提交并经当前连接工具目录核实、确实由 DSH 工具桥接的请求，适配器会在 Antigravity 提供唯一 `allow_once` 选项时自动选择它；该答复只对本次调用有效，不更改 Antigravity 的设置文件，也不放行其自带工具。DSH 的参数校验、沙箱、执行守卫和撤销检查仍然生效。其他调用形式、工具身份不唯一、Antigravity 没有唯一单次允许选项或需要人工复核补丁时，请求仍按原审批路径处理。若需逐次人工确认 DSH 工具，请关闭这些工具的桥接，而不是仅依赖 Antigravity 的模式。
+Antigravity 无法按连接动态写入 MCP 工具的永久免审批规则：它的 `permissions.allow` 需要精确服务器名，而本适配器的 MCP 服务器名每次连接都随机生成。因此，对经当前连接工具目录核实、确实由 DSH 工具桥接的 Antigravity 请求（包括 `call_mcp_tool` 包装形式和直接的 `mcp_<server>_<tool>` 名称），适配器会在 Antigravity 提供唯一 `allow_once` 选项时自动选择它；该答复只对本次调用有效，不更改 Antigravity 的设置文件，也不放行其自带工具。DSH 的参数校验、沙箱、执行守卫和撤销检查仍然生效。工具身份不唯一、Antigravity 没有唯一单次允许选项或需要人工复核补丁时，请求仍按原审批路径处理。若需逐次人工确认 DSH 工具，请关闭这些工具的桥接，而不是仅依赖 Antigravity 的模式。
 
 ## CodeBuddy 的人工规则
 

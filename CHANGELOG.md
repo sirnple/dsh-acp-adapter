@@ -4,17 +4,19 @@
 
 This log also covers release candidates. Check [GitHub Releases](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases) for published installation commands, dates and package checksums.
 
-## 0.3.0-rc.5.2-sirnple.1
+## 0.3.0-rc.5.2-sirnple.2
 
 ### 中文
 
-- 本 fork 对 Antigravity 以 `call_mcp_tool` 提交、经当前连接核实确实由 DSH MCP 桥接的请求，若 Antigravity 只提供唯一的 `allow_once` 选项，则自动选择它。Antigravity 自带工具、其他调用形式和其他 Agent 仍按各自审批路径处理。此次修复针对 Antigravity 的 `permissions.allow` 需要精确服务器名、而桥接服务器名每次连接随机生成的问题。
-- 自动选择仍先核对工具身份与当前连接；多个同名选项、无法核实的请求或需要人工复核的补丁不会自动放行。自动答复只对本次调用有效，不写入 Antigravity 设置。权限审计将此次决定记录为 `dsh-bridge-auto`。
+- 用隔离的真实 Antigravity 与 DSH MCP 桥复测发现，HTTP 桥接的工具调用会以直接名称 `mcp_<server>_<tool>` 和 `Run …` 标题发出，而不是 `call_mcp_tool`。本版本对所有经当前连接核实为 DSH 桥工具的 Antigravity 请求启用单次自动允许，覆盖两种真实调用形式。
+- 新增需显式开启的隔离实机回归：从当前 DSH 工具桥公布 `read`，由真实 `agy` 发起调用，断言没有人工询问或外部策略调用，工具实际执行成功。`sirnple.1` 只覆盖 `call_mcp_tool` 包装形式，已被本版本取代。
+- 自动选择仍要求唯一的 `allow_once`、可核实的工具身份且无需人工复核；答复只对本次调用有效，权限审计记录为 `dsh-bridge-auto`，不更改 Antigravity 设置。
 
 ### English
 
-- This fork automatically selects the unique `allow_once` option when Antigravity asks for a DSH MCP tool submitted through `call_mcp_tool` and verified against the current connection. Antigravity’s built-in tools, other call forms and other Agents keep their own approval paths. This addresses Antigravity requiring an exact server name in `permissions.allow` while the bridge generates a fresh server name for every connection.
-- Automatic selection still requires verified tool identity and a current connection. Multiple matching options, unverifiable requests and patches requiring human review are not auto-approved. The answer is single-use and does not write Antigravity settings. Permission audit records this decision as `dsh-bridge-auto`.
+- Re-testing against real Antigravity and the isolated DSH MCP bridge showed that HTTP-bridged tool calls use direct `mcp_<server>_<tool>` names with `Run …` titles rather than `call_mcp_tool`. This release enables single-use auto-allow for every Antigravity request verified against the current connection as a live DSH bridge tool, covering both observed call forms.
+- Adds an explicitly opted-in isolated live regression: the current DSH bridge advertises `read`, real `agy` calls it, and the test asserts that no human prompt or external policy runs and the tool succeeds. `sirnple.1` covered only the `call_mcp_tool` wrapper and is superseded by this release.
+- Automatic selection still requires a unique `allow_once`, verifiable tool identity and no human-review requirement. The answer applies only to that call, the permission audit records `dsh-bridge-auto`, and Antigravity settings stay unchanged.
 
 ## 0.3.0-rc.5.2
 

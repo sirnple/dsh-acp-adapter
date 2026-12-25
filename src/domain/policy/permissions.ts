@@ -109,7 +109,7 @@ export interface AcpNativePermissionBridgeDeps {
   readonly isUnattended?: () => boolean
   readonly patchTargets?: readonly AcpPatchTarget[]
   readonly verifiedToolName?: string
-  /** This request used Antigravity's verified call_mcp_tool wrapper for a live DSH bridge tool. */
+  /** This request's identity was verified as a live DSH bridge tool for Antigravity. */
   readonly autoAllowDshTool?: boolean
   readonly onPolicyDenial?: (feedback: AcpPermissionFeedback) => void
   /** Local elicitation can also use the approval card, but its synthetic choices are not an ACP request. */

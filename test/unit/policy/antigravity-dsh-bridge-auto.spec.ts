@@ -120,7 +120,7 @@ describe('Antigravity verified DSH tool auto-approval', () => {
     expect(ask).not.toHaveBeenCalled()
   })
 
-  it('keeps other verified Antigravity tool calls, including direct mcp_ names, on the normal approval path', async () => {
+  it('keeps verified Antigravity calls on the normal path when autoAllowDshTool is not set', async () => {
     const ask = human()
     const handler = createAcpNativePermissionHandler({
       permissionProfile: 'antigravity',

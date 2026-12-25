@@ -245,7 +245,7 @@ async function decidePermission(
     humanOnly
       ? { humanReviewOnly: true, ...(!ambiguous && patch?.targets && { patchTargets: patch.targets }) }
       : {
-          ...(inspected?.identitySource === 'antigravity-input' && { autoAllowDshTool: true }),
+          ...(verifiedToolName !== undefined && { autoAllowDshTool: true }),
           ...(patch?.targets && { patchTargets: patch.targets }),
         },
   )
