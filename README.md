@@ -6,8 +6,8 @@
 
 <p align="center">
   <a href="https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.5"><img alt="DSH 0.3.0-rc.5" src="https://img.shields.io/badge/DSH-0.3.0--rc.5-4263EB"></a>
-  <a href="https://www.npmjs.com/package/@zaimokuza/dsh-acp-adapter?activeTab=versions"><img alt="npm next" src="https://img.shields.io/npm/v/%40zaimokuza%2Fdsh-acp-adapter/next?label=npm%20next"></a>
-  <a href="https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/actions/workflows/ci.yml/badge.svg?branch=0.3.0-alpha&amp;event=push"></a>
+  <a href="https://www.npmjs.com/package/@sirnple/dsh-acp-adapter?activeTab=versions"><img alt="npm next" src="https://img.shields.io/npm/v/%40sirnple%2Fdsh-acp-adapter/next?label=npm%20next"></a>
+  <a href="https://github.com/sirnple/dsh-acp-adapter/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/sirnple/dsh-acp-adapter/actions/workflows/ci.yml/badge.svg?branch=0.3.0-alpha&amp;event=push"></a>
 </p>
 
 [English](README.en.md) · [安装与更新](#安装与更新) · [连接 Agent](#连接-agent) · [排障](docs/native-reuse.md#排障与反馈)
@@ -22,16 +22,15 @@
 
 **首次安装**　在 DSH「关于」里确认版本，打开 **插件 → 添加插件**，粘贴匹配的完整包名，点击 **安装** 并启用。
 
-| DSH           | 复制到「包名或地址」                         |
-| ------------- | -------------------------------------------- |
-| 0.3.0-rc.5    | `@zaimokuza/dsh-acp-adapter@0.3.0-rc.5.2`    |
-| 0.3.0-alpha.1 | `@zaimokuza/dsh-acp-adapter@0.3.0-alpha.1.1` |
+| DSH        | 复制到「包名或地址」                              |
+| ---------- | ------------------------------------------------- |
+| 0.3.0-rc.5 | `@sirnple/dsh-acp-adapter@0.3.0-rc.5.2-sirnple.5` |
 
-> 本仓库是 `sirnple` 维护的 fork，当前包版本为 `@zaimokuza/dsh-acp-adapter@0.3.0-rc.5.2-sirnple.5`，通过本地 tarball 安装，不发布到 npm。上表保留上游官方 npm 版本。
+> 本仓库是 `sirnple` 维护的 fork，发布到 `@sirnple` npm 作用域；安装时请固定与当前 DSH 匹配的完整版本。
 
 **通过 npm 包名安装后更新**　打开 **插件 → 已安装 → ACP 适配器 → 版本**，点击 **重新检查**。展开列表，勾选 **显示预发布版本**，在匹配的版本旁点击 **更新** 并确认。通过本地包或 Git 安装时，详情页没有这份版本列表。
 
-> 看到「没有可直接安装的新版本」时也可以展开列表查看 RC。省略版本号会安装 npm 的 `latest`，可能与当前 DSH 不兼容。[其他版本](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases) · [迁移旧配置](docs/agent-compatibility.md#旧配置与迁移)
+> 看到「没有可直接安装的新版本」时也可以展开列表查看 RC。省略版本号会安装 npm 的 `latest`，可能与当前 DSH 不兼容。[其他版本](https://github.com/sirnple/dsh-acp-adapter/releases) · [迁移旧配置](docs/agent-compatibility.md#旧配置与迁移)
 
 ## 连接 Agent
 
@@ -49,4 +48,4 @@
 - **查看成果**　展开编辑记录核对差异。通过 DSH 交付的文件可从文件卡片打开，支持的格式可在侧栏预览。[工具与结果](docs/native-reuse.md#工具与结果)
 - **接续任务**　更换 Agent 时可新建空白会话或交接已有工作。发送前请核对工作区、摘要和附件，所选内容可能会交给 Agent 及其模型服务。[会话与交接](docs/native-reuse.md#会话与输入)
 
-[团队协作](docs/permission-policy.md#团队范围与后台运行) · [实验性功能](docs/native-reuse.md#dsh-实验性功能与-acp) · [接入其他 Agent](docs/agent-compatibility.md) · [反馈问题](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/issues)
+[团队协作](docs/permission-policy.md#团队范围与后台运行) · [实验性功能](docs/native-reuse.md#dsh-实验性功能与-acp) · [接入其他 Agent](docs/agent-compatibility.md) · [反馈问题](https://github.com/sirnple/dsh-acp-adapter/issues)

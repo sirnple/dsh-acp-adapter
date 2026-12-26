@@ -110,10 +110,10 @@ it.each(isolationModes)('keeps Agent controls scoped to native DSH presets with 
     const nativePermission = card.locator('[data-slot="conversation.input.permission"] button').first()
     const agentMode = card.locator('[data-acp-agent-menu-trigger]')
     if (isolated) {
-      await expect.poll(() => page.locator('iframe[data-realm="@zaimokuza/dsh-acp-adapter"]').count()).toBe(1)
+      await expect.poll(() => page.locator('iframe[data-realm="@sirnple/dsh-acp-adapter"]').count()).toBe(1)
       expect(
         await page
-          .locator('style[data-plugin="@zaimokuza/dsh-acp-adapter"]')
+          .locator('style[data-plugin="@sirnple/dsh-acp-adapter"]')
           .evaluateAll((styles) => styles.some((style) => style.textContent?.startsWith('@scope'))),
       ).toBe(true)
     }
@@ -298,19 +298,19 @@ it.each(isolationModes)('keeps Agent controls scoped to native DSH presets with 
     await page.getByText('E2E_ACP_PRESET_OK', { exact: true }).waitFor()
     expect(host.ctx.agentPresets.defaultId).toBe('standard')
     const manager = host.ctx.pluginManager
-    const entry = (await manager.listPlugins()).find((row) => row.moduleName === '@zaimokuza/dsh-acp-adapter')!
+    const entry = (await manager.listPlugins()).find((row) => row.moduleName === '@sirnple/dsh-acp-adapter')!
     expect(await manager.setPluginEnabled(entry.entryId, false)).toMatchObject({ application: 'applied' })
     await nativePermission.waitFor()
     expect((await host.ctx.agentPresets.list()).some((row) => row.id === 'acp-adapter')).toBe(false)
     expect(host.ctx.agentPresets.presetForSession(agent.session)).toBe('standard')
     expect(await manager.setPluginEnabled(entry.entryId, true)).toMatchObject({ application: 'applied' })
     expect((await host.ctx.agentPresets.resolve('standard')).broken).toBeUndefined()
-    expect(await manager.setBundleEnabled('@zaimokuza/dsh-acp-adapter', false)).toMatchObject({
+    expect(await manager.setBundleEnabled('@sirnple/dsh-acp-adapter', false)).toMatchObject({
       application: 'applied',
     })
     expect((await host.ctx.agentPresets.list()).some((row) => row.id === 'acp-adapter')).toBe(false)
     expect(host.ctx.agentPresets.presetForSession(agent.session)).toBe('standard')
-    expect(await manager.setBundleEnabled('@zaimokuza/dsh-acp-adapter', true)).toMatchObject({
+    expect(await manager.setBundleEnabled('@sirnple/dsh-acp-adapter', true)).toMatchObject({
       application: 'applied',
     })
     expect((await host.ctx.agentPresets.resolve('standard')).broken).toBeUndefined()

@@ -109,12 +109,12 @@ if ($Live) {
     }
   }
   Invoke-PackageCheck 'Compact and restore sidecar history across published plugin versions' {
-    $baseline = @(npm pack --ignore-scripts --json --pack-destination $AuditRoot "@zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.3" | Out-String | ConvertFrom-Json)
+    $baseline = @(npm pack --ignore-scripts --json --pack-destination $AuditRoot "@sirnple/dsh-acp-adapter@0.2.3-alpha.4.3" | Out-String | ConvertFrom-Json)
     if ($baseline.Count -ne 1) { throw 'Expected one released adapter for the sidecar upgrade test' }
     node scripts/verify-sidecar-upgrade.mjs (Join-Path $AuditRoot $baseline[0].filename) $packed[0].filename $releasedProject
   }
   Invoke-PackageCheck 'Upgrade and resume the original Windows session' {
-    $previous = @(npm pack --ignore-scripts --json --pack-destination $AuditRoot "@zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.2" | Out-String | ConvertFrom-Json)
+    $previous = @(npm pack --ignore-scripts --json --pack-destination $AuditRoot "@sirnple/dsh-acp-adapter@0.2.3-alpha.4.2" | Out-String | ConvertFrom-Json)
     if ($previous.Count -ne 1) { throw 'Expected one released adapter for the Windows upgrade test' }
     node scripts/verify-session-upgrade.mjs --windows-state (Join-Path $AuditRoot $previous[0].filename) $packed[0].filename $releasedProject
   }

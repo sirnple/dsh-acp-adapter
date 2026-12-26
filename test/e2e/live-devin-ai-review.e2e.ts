@@ -222,9 +222,7 @@ it.skipIf(process.env.DSH_E2E_LIVE_DEVIN_AI_APPROVAL !== '1')(
       await host.ctx.settings.replace('dsh-acp-adapter', settings)
       const recordsBeforeRestart = permissionRecords()
       const manager = host.ctx.pluginManager
-      const entry = required(
-        (await manager.listPlugins()).find((row) => row.moduleName === '@zaimokuza/dsh-acp-adapter'),
-      )
+      const entry = required((await manager.listPlugins()).find((row) => row.moduleName === '@sirnple/dsh-acp-adapter'))
       const routed = () => host.ctx.llm.listProviders().some((provider) => provider.id === 'acp-devin')
       expect(await manager.setPluginEnabled(entry.entryId, false)).toMatchObject({ application: 'applied' })
       await vi.waitFor(() => expect(routed()).toBe(false))

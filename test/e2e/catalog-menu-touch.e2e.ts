@@ -49,7 +49,7 @@ it.skipIf(Boolean(process.env.DSH_E2E_ELECTRON)).each(['default', 'scriptandstyl
       await page.locator('[data-sidebar-opener]:visible').tap()
       const detail = await openAcpPluginDetail(page)
       await expect.poll(() => detail.evaluate((element) => element.closest('[inert]') === null)).toBe(true)
-      if (isolated) await page.locator('iframe[data-realm="@zaimokuza/dsh-acp-adapter"]').waitFor({ state: 'attached' })
+      if (isolated) await page.locator('iframe[data-realm="@sirnple/dsh-acp-adapter"]').waitFor({ state: 'attached' })
       const settingsBefore = host.ctx.settings.describe().find((item) => item.ns === 'dsh-acp-adapter')?.value
       const add = detail.getByRole('button', { name: 'Add Agent', exact: true })
       const menu = page.getByRole('menu')
@@ -61,7 +61,7 @@ it.skipIf(Boolean(process.env.DSH_E2E_ELECTRON)).each(['default', 'scriptandstyl
         await add.tap()
         await menu.waitFor({ state: 'visible' })
         if (isolated) {
-          const owner = '@zaimokuza/dsh-acp-adapter'
+          const owner = '@sirnple/dsh-acp-adapter'
           expect(await add.evaluate((el) => el.closest('[data-plugin]')?.getAttribute('data-plugin'))).toBe(owner)
           const popup = await menu.evaluate((el) => {
             const card = el.closest('[data-menu-popup]')!

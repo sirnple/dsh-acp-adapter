@@ -37,7 +37,7 @@ describe('DSH clean-install gate contracts', () => {
     preset: standard
 `
   const adapterRow = `- id: dsh-acp-adapter
-  name: '@zaimokuza/dsh-acp-adapter'
+  name: '@sirnple/dsh-acp-adapter'
   config:
     devinReviewModel: swe-1-6-fast
 `
@@ -67,7 +67,7 @@ describe('DSH clean-install gate contracts', () => {
     const patch = loadOverlayPatches('dsh', fileURLToPath(new URL('../../cordis.patch.yml', import.meta.url)))
     const override = { id: 'preset-acp-adapter', name: '@deepseek-ai/dsh-agent-preset', disabled: true }
     const rows = composeEntries([patch, [override]])
-    expect(rows).toEqual([{ id: 'dsh-acp-adapter', name: '@zaimokuza/dsh-acp-adapter', config: {} }])
+    expect(rows).toEqual([{ id: 'dsh-acp-adapter', name: '@sirnple/dsh-acp-adapter', config: {} }])
   })
 
   it('still rejects changes to the user default or a same-id tool in a native preset', () => {
@@ -98,31 +98,26 @@ describe('DSH clean-install gate contracts', () => {
   })
 
   it('accepts source specs and an optional explicit update spec without changing the tarball default', () => {
-    expect(parseArgs(['--spec', '@zaimokuza/dsh-acp-adapter@0.2.0-rc.2.3'])).toMatchObject({
+    expect(parseArgs(['--spec', '@sirnple/dsh-acp-adapter@0.2.0-rc.2.3'])).toMatchObject({
       tgz: undefined,
-      spec: '@zaimokuza/dsh-acp-adapter@0.2.0-rc.2.3',
+      spec: '@sirnple/dsh-acp-adapter@0.2.0-rc.2.3',
       updateSpec: undefined,
     })
     expect(
-      parseArgs([
-        '--spec',
-        '@zaimokuza/dsh-acp-adapter@0.2.0-rc.2.2',
-        '--update-spec',
-        '@zaimokuza/dsh-acp-adapter@next',
-      ]),
+      parseArgs(['--spec', '@sirnple/dsh-acp-adapter@0.2.0-rc.2.2', '--update-spec', '@sirnple/dsh-acp-adapter@next']),
     ).toMatchObject({
-      spec: '@zaimokuza/dsh-acp-adapter@0.2.0-rc.2.2',
-      updateSpec: '@zaimokuza/dsh-acp-adapter@next',
+      spec: '@sirnple/dsh-acp-adapter@0.2.0-rc.2.2',
+      updateSpec: '@sirnple/dsh-acp-adapter@next',
     })
     expect(() => parseArgs(['--tgz', './adapter.tgz', '--spec', 'plugin'])).toThrow(/mutually exclusive/)
-    expect(() => parseArgs(['--update-spec', '@zaimokuza/dsh-acp-adapter@next'])).toThrow(/requires --spec/)
+    expect(() => parseArgs(['--update-spec', '@sirnple/dsh-acp-adapter@next'])).toThrow(/requires --spec/)
   })
 
   it('requires the stock loop/picker rows and one additive adapter row', () => {
     const dump = [
       '- id: agent-loop\n  name: @deepseek-ai/dsh-agent-loop',
       '- id: ui-model-selection\n  name: @deepseek-ai/dsh-client-ui-model-selection',
-      '- id: dsh-acp-adapter\n  name: @zaimokuza/dsh-acp-adapter',
+      '- id: dsh-acp-adapter\n  name: @sirnple/dsh-acp-adapter',
     ].join('\n')
     expect(() => assertComposedDump(dump)).not.toThrow()
     for (const id of ['preset-acp-adapter', 'acp-legacy-presets']) {
@@ -142,7 +137,7 @@ describe('DSH clean-install gate contracts', () => {
     const dump = [
       '- id: agent-loop\n  name: @deepseek-ai/dsh-agent-loop',
       '- id: ui-model-selection\n  name: @deepseek-ai/dsh-client-ui-model-selection',
-      "- id: dsh-acp-adapter\n  name: '@zaimokuza/dsh-acp-adapter'\n  config:\n    devinReviewModel: swe-1-6-fast",
+      "- id: dsh-acp-adapter\n  name: '@sirnple/dsh-acp-adapter'\n  config:\n    devinReviewModel: swe-1-6-fast",
     ].join('\n')
     expect(() => assertAcpConfigSentinel(dump)).not.toThrow()
     expect(() =>

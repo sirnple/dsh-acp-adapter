@@ -107,7 +107,7 @@ describe.each(profiles)('native product parity: %s protocol fixture', (profile) 
     // writable through settings. Remount from that same on-disk shape.
     const manager = host.ctx.pluginManager
     const installed = required(
-      (await manager.listPlugins()).find((row) => row.moduleName === '@zaimokuza/dsh-acp-adapter'),
+      (await manager.listPlugins()).find((row) => row.moduleName === '@sirnple/dsh-acp-adapter'),
     )
     const editor = host.ctx.configEditor
     const entry = required(editor.entries().find((row) => row.options.id === 'dsh-acp-adapter'))
@@ -1438,7 +1438,7 @@ describe.each(profiles)('native product parity: %s protocol fixture', (profile) 
     async () => {
       const manager = host.ctx.pluginManager
       const adapterEntry = required(
-        (await manager.listPlugins()).find((entry) => entry.moduleName === '@zaimokuza/dsh-acp-adapter'),
+        (await manager.listPlugins()).find((entry) => entry.moduleName === '@sirnple/dsh-acp-adapter'),
       )
       await host.ctx.agentDefaultModel.saveSelection({ provider: 'native-control', model: 'native-model' })
       await page.getByRole('button', { name: 'New session', exact: true }).last().click()

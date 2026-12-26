@@ -200,7 +200,7 @@ function verify(directory, { released, candidate, releasedProject }) {
   // The new CLI must skip the incompatible bundle until updated. Its own stock composition includes import.
   const stock = cli(repo, dump, join(directory, 'stock')).stdout
   const skipped = cli(repo, dump)
-  assert.match(skipped.stderr, /skipping profile bundle "@zaimokuza\/dsh-acp-adapter".*incompatible/)
+  assert.match(skipped.stderr, /skipping profile bundle "@sirnple\/dsh-acp-adapter".*incompatible/)
   assertBundleRemoved(skipped.stdout)
   assertOnlyBundleCompositionChanged(stock, skipped.stdout)
   prior.dsh.profile.bundles = prior.dsh.profile.bundles.filter((name) => name !== retired)

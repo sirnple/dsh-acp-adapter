@@ -82,7 +82,7 @@ describe('CI coverage and isolation', () => {
     ]) {
       expect(job.environment).toBe('devin-e2e')
       expect(job.if).toBe(
-        `github.event_name == 'workflow_dispatch' && ${flag} && github.repository == 'zaimokuza-yoshiteru/dsh-acp-adapter'`,
+        `github.event_name == 'workflow_dispatch' && ${flag} && github.repository == 'sirnple/dsh-acp-adapter'`,
       )
     }
   })
@@ -236,7 +236,7 @@ describe('CI coverage and isolation', () => {
     expect(steps.indexOf(upgrade)).toBeGreaterThan(steps.indexOf(baseline))
     expect(upgrade.env.TARBALL).toBe('${{ steps.verified.outputs.tarball }}')
     expect(upgrade.run).toContain('cd "$baseline" && pnpm install --frozen-lockfile')
-    expect(upgrade.run).toContain('@zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.5')
+    expect(upgrade.run).toContain('@sirnple/dsh-acp-adapter@0.2.3-alpha.4.5')
     expect(upgrade.run).toContain('node scripts/verify-cli-upgrade.mjs "$RUNNER_TEMP/$release" "$TARBALL" "$baseline"')
   })
 

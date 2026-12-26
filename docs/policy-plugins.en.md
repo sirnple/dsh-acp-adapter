@@ -17,7 +17,7 @@ When the Agent runs a built-in tool or calls MCP directly, there is no correspon
 
 ## Installation and public entry
 
-Import types, Cordis event declarations and the default policy service class from `@zaimokuza/dsh-acp-adapter/permission-policy`. Load the composition plugin in the same DSH Host. Mount one shared service and declare `acpPermissionPolicy` as a dependency in each rule plugin.
+Import types, Cordis event declarations and the default policy service class from `@sirnple/dsh-acp-adapter/permission-policy`. Load the composition plugin in the same DSH Host. Mount one shared service and declare `acpPermissionPolicy` as a dependency in each rule plugin.
 
 The adapter does not install the service automatically. Registering listeners alone or listening for native `approval/request` is insufficient. The adapter initiates authorization. Never expose this service to clients or invoke `evaluate()` to answer on behalf of the adapter.
 
@@ -25,7 +25,7 @@ This `policy-rules.ts` example denies Antigravity execution requests and delegat
 
 ```ts
 import type { Context } from '@deepseek-ai/cordis'
-import type { AcpExternalPolicyDecision, AcpExternalPolicyRequest } from '@zaimokuza/dsh-acp-adapter/permission-policy'
+import type { AcpExternalPolicyDecision, AcpExternalPolicyRequest } from '@sirnple/dsh-acp-adapter/permission-policy'
 
 export const inject = ['acpPermissionPolicy']
 
@@ -49,7 +49,7 @@ In the composition entry `index.ts`, mount the shared service before the rules.
 
 ```ts
 import type { Context } from '@deepseek-ai/cordis'
-import AcpPermissionPolicy from '@zaimokuza/dsh-acp-adapter/permission-policy'
+import AcpPermissionPolicy from '@sirnple/dsh-acp-adapter/permission-policy'
 import * as rules from './policy-rules.js'
 
 export async function apply(ctx: Context): Promise<void> {

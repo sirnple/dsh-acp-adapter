@@ -158,7 +158,7 @@ describe('client contribution', () => {
     ])
     expect(injections).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ name: 'plugins.bundle.config', key: '@zaimokuza/dsh-acp-adapter' }),
+        expect.objectContaining({ name: 'plugins.bundle.config', key: '@sirnple/dsh-acp-adapter' }),
         expect.objectContaining({ name: 'contextMenu.icon', key: 'dsh-acp.troubleshooting' }),
         expect.objectContaining({ name: 'conversation.session.header.utilities', id: 'dsh-acp-troubleshooting' }),
         expect.objectContaining({ key: 'acp-activity' }),

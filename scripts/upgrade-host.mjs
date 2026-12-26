@@ -10,7 +10,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { redactGateOutput } from './install-gate.ts'
 
 export const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-export const adapter = '@zaimokuza/dsh-acp-adapter'
+export const adapter = '@sirnple/dsh-acp-adapter'
 export const candidateManifest = json(join(repo, 'package.json'))
 
 export function json(file) {

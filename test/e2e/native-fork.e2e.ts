@@ -77,7 +77,7 @@ it('forks from the native ACP footer without parentSession and restores its inde
     const before = lifecycle().length
     const manager = host.ctx.pluginManager
     const entry = required(
-      (await manager.listPlugins()).find((plugin) => plugin.moduleName === '@zaimokuza/dsh-acp-adapter'),
+      (await manager.listPlugins()).find((plugin) => plugin.moduleName === '@sirnple/dsh-acp-adapter'),
     )
     // Pause after native creation/catalog publication and the onCreated callback,
     // while the ordinary native title operation still owns an outstanding RPC.

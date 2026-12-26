@@ -17,7 +17,7 @@ Agent 直接执行自带工具或直接调用 MCP 时，插件收不到对应的
 
 ## 安装与公开入口
 
-从 `@zaimokuza/dsh-acp-adapter/permission-policy` 导入类型、Cordis 事件声明和默认导出的策略服务类。在同一 Host 上通过 DSH 加载组合插件，挂载一次共享服务，规则插件声明依赖 `acpPermissionPolicy`。
+从 `@sirnple/dsh-acp-adapter/permission-policy` 导入类型、Cordis 事件声明和默认导出的策略服务类。在同一 Host 上通过 DSH 加载组合插件，挂载一次共享服务，规则插件声明依赖 `acpPermissionPolicy`。
 
 适配器不会自行安装策略服务。仅注册监听器或监听原生 `approval/request` 均无法接入这些策略事件。由适配器发起授权流程，切勿向客户端公开策略服务或自行调用 `evaluate()` 代答。
 
@@ -25,7 +25,7 @@ Agent 直接执行自带工具或直接调用 MCP 时，插件收不到对应的
 
 ```ts
 import type { Context } from '@deepseek-ai/cordis'
-import type { AcpExternalPolicyDecision, AcpExternalPolicyRequest } from '@zaimokuza/dsh-acp-adapter/permission-policy'
+import type { AcpExternalPolicyDecision, AcpExternalPolicyRequest } from '@sirnple/dsh-acp-adapter/permission-policy'
 
 export const inject = ['acpPermissionPolicy']
 
@@ -49,7 +49,7 @@ export function apply(ctx: Context): void {
 
 ```ts
 import type { Context } from '@deepseek-ai/cordis'
-import AcpPermissionPolicy from '@zaimokuza/dsh-acp-adapter/permission-policy'
+import AcpPermissionPolicy from '@sirnple/dsh-acp-adapter/permission-policy'
 import * as rules from './policy-rules.js'
 
 export async function apply(ctx: Context): Promise<void> {

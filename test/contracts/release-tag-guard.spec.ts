@@ -42,7 +42,7 @@ function fixture() {
   const data: Record<string, unknown> = {
     '': { owner: { type: 'User', id: 7 } },
     [`contents/package.json?ref=${sha}`]: {
-      content: Buffer.from(JSON.stringify({ name: '@zaimokuza/dsh-acp-adapter', version: tag.slice(1) })).toString(
+      content: Buffer.from(JSON.stringify({ name: '@sirnple/dsh-acp-adapter', version: tag.slice(1) })).toString(
         'base64',
       ),
     },
@@ -64,7 +64,7 @@ function fixture() {
 
 it('projects the tag commit to its SHA in gh before a large patch can overflow the Node buffer', () => {
   const { data } = fixture()
-  const repo = 'repos/zaimokuza-yoshiteru/dsh-acp-adapter'
+  const repo = 'repos/sirnple/dsh-acp-adapter'
   const gh = vi.mocked(execFileSync).mockImplementation((_file, args) => {
     const url = args?.find((arg) => arg.startsWith(repo))
     if (!url) throw new Error('Unexpected gh request')

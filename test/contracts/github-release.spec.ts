@@ -19,7 +19,7 @@ import {
 } from '../../scripts/github-release.ts'
 import type { Github, Manifest, Packument, ReleaseAssetIO } from '../../scripts/github-release.ts'
 
-const name = '@zaimokuza/dsh-acp-adapter'
+const name = '@sirnple/dsh-acp-adapter'
 const version = '1.2.3-alpha.2'
 const tag = `v${version}`
 const sha = '1234567890abcdef'

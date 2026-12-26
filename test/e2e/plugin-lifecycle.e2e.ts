@@ -38,7 +38,7 @@ it('unloads and remounts ACP through the native plugin manager without restartin
     })
     const page = await newEnglishPage(browser)
     page.on('pageerror', (error) => errors.push(error.message))
-    const packageName = '@zaimokuza/dsh-acp-adapter'
+    const packageName = '@sirnple/dsh-acp-adapter'
     const installed = createRequire(join(host.harnessHome, 'profiles/scaffold/package.json'))
     const hostEntry = installed.resolve(packageName)
     const clientEntry = installed.resolve(packageName + '/client')
@@ -91,7 +91,7 @@ it('unloads and remounts ACP through the native plugin manager without restartin
     const controls = page.locator('[data-acp-agent-menu-trigger]')
     await controls.waitFor()
     const manager = host.ctx.pluginManager
-    const entry = required((await manager.listPlugins()).find((row) => row.moduleName === '@zaimokuza/dsh-acp-adapter'))
+    const entry = required((await manager.listPlugins()).find((row) => row.moduleName === '@sirnple/dsh-acp-adapter'))
     expect(entry.readOnlyReason).toBeUndefined()
     for (const active of [false, true]) {
       if (active) {

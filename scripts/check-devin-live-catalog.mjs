@@ -25,7 +25,7 @@ const workspace = join(root, 'workspace')
 const profileDir = join(home, 'profiles', 'devin-e2e')
 const installAnchor = fileURLToPath(import.meta.resolve('@deepseek-ai/dsh/package.json'))
 const requireHost = createRequire(installAnchor)
-const bundles = ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', '@zaimokuza/dsh-acp-adapter']
+const bundles = ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', '@sirnple/dsh-acp-adapter']
 let host
 let lease
 let client
@@ -38,9 +38,7 @@ try {
   process.chdir(workspace)
   initProfile(profileDir, bundles)
   for (const name of bundles) {
-    const directory = name.startsWith('@zaimokuza/')
-      ? packageRoot
-      : dirname(requireHost.resolve(`${name}/package.json`))
+    const directory = name.startsWith('@sirnple/') ? packageRoot : dirname(requireHost.resolve(`${name}/package.json`))
     const link = join(profileDir, 'node_modules', name)
     await mkdir(dirname(link), { recursive: true })
     await symlink(directory, link, 'junction')

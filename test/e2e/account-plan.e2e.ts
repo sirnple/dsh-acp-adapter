@@ -397,13 +397,13 @@ it('keeps plan panels scoped to each composer across edits, Agent switches and h
     // A remounted client must recover the fresh Host preview without another billing query.
     const beforeRemount = read.mock.calls.length
     const manager = host.ctx.pluginManager
-    expect(await manager.setBundleEnabled('@zaimokuza/dsh-acp-adapter', false)).toMatchObject({
+    expect(await manager.setBundleEnabled('@sirnple/dsh-acp-adapter', false)).toMatchObject({
       application: 'applied',
     })
     await trigger.waitFor({ state: 'hidden' })
     expect(await page.getByRole('region', { name: 'Plan and quota' }).count()).toBe(0)
     expect(await draft.textContent()).toContain('Keep this draft')
-    expect(await manager.setBundleEnabled('@zaimokuza/dsh-acp-adapter', true)).toMatchObject({ application: 'applied' })
+    expect(await manager.setBundleEnabled('@sirnple/dsh-acp-adapter', true)).toMatchObject({ application: 'applied' })
     await expectClosedMeter(72, '5-hour')
     expect(read.mock.calls.slice(beforeRemount).some(([agent, , peek]) => agent === 'beta' && peek)).toBe(true)
     await trigger.click()

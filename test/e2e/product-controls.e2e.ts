@@ -98,7 +98,7 @@ it('refreshes member controls during a running lead, retries metadata failures a
     await expectRootMemberSettings(page)
     const plugins = await host.ctx.pluginManager.listPlugins()
     const nativeTeamUi = required(plugins.find((entry) => entry.moduleName === '@deepseek-ai/dsh-client-ui-agent-team'))
-    const adapterEntry = required(plugins.find((entry) => entry.moduleName === '@zaimokuza/dsh-acp-adapter'))
+    const adapterEntry = required(plugins.find((entry) => entry.moduleName === '@sirnple/dsh-acp-adapter'))
     expect(await host.ctx.pluginManager.setPluginEnabled(nativeTeamUi.entryId, false)).toMatchObject({
       application: 'applied',
     })
@@ -109,7 +109,7 @@ it('refreshes member controls during a running lead, retries metadata failures a
     expect(await emptyCatalog.locator('[data-session-panel-section="subagents"]').count()).toBe(0)
     expect(await emptyCatalog.locator('[data-acp-team-management]').count()).toBe(0)
     await expectRootMemberSettings(page)
-    const styles = page.locator('head style[data-plugin="@zaimokuza/dsh-acp-adapter"][data-path]')
+    const styles = page.locator('head style[data-plugin="@sirnple/dsh-acp-adapter"][data-path]')
     const activeStyles = await styles.evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-path')).sort())
     expect(activeStyles).toContain('src/client/ui/AcpTeamManagement.module.css')
     if (diagnostics) await page.screenshot({ path: join(evidenceDirectory, 'empty-team-panel.png') })

@@ -70,7 +70,7 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
       ['en-US', 'docs/plugin-detail.en.md', 'Connect an Agent'],
       ['zh-CN', 'docs/plugin-detail.md', '连接 Agent'],
     ] as const) {
-      const document = await host.ctx.pluginManager.readBundleDetail('@zaimokuza/dsh-acp-adapter', language)
+      const document = await host.ctx.pluginManager.readBundleDetail('@sirnple/dsh-acp-adapter', language)
       expect(document).toMatchObject({ status: 'found', origin: 'locale', path })
       if (document.status === 'found') expect(document.markdown).toContain(`[${help}](`)
     }

@@ -73,10 +73,7 @@ export function checkReleaseTag(args: string[], read: Read = get) {
   assert(owner.type === 'User' && Number.isSafeInteger(owner.id) && owner.id > 0, 'Expected a personal repository')
   const file = read<{ content: string }>(`contents/package.json?ref=${sha}`)
   const manifest = JSON.parse(Buffer.from(file.content, 'base64').toString())
-  assert(
-    manifest.name === '@zaimokuza/dsh-acp-adapter' && tag === `v${manifest.version}`,
-    'Tag/package version mismatch',
-  )
+  assert(manifest.name === '@sirnple/dsh-acp-adapter' && tag === `v${manifest.version}`, 'Tag/package version mismatch')
   const { creation, lock } = protections(read, owner.id)
   const tags = read<{ ref: string; object: { sha: string } }[]>(`git/matching-refs/tags/${tag}`)
   const current = tags.find((t) => t.ref === ref)
@@ -138,7 +135,7 @@ export function checkReleaseTag(args: string[], read: Read = get) {
 }
 
 function get<T>(path: string, jq?: string): T {
-  const url = 'repos/zaimokuza-yoshiteru/dsh-acp-adapter' + (path ? '/' + path : '')
+  const url = 'repos/sirnple/dsh-acp-adapter' + (path ? '/' + path : '')
   const args = ['api', '--hostname', 'github.com', '--method', 'GET', url]
   if (jq) args.push('--jq', jq)
   try {

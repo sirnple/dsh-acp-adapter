@@ -2,7 +2,7 @@
  * ACP errors carry stable codes and categories for recovery decisions, plus an
  * opaque correlation ID for matching logs and RemoteError details. Display
  * copy belongs to the Host/client presentation layers.
- * @module @zaimokuza/dsh-acp-adapter/protocol/v1/errors
+ * @module @sirnple/dsh-acp-adapter/protocol/v1/errors
  */
 
 /// <reference types="node" />

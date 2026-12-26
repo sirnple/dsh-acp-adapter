@@ -80,7 +80,7 @@ jobs:
 
   windows-devin-account:
     name: Compare the native and adapter Devin plan (ordinary Windows user)
-    if: github.event_name == 'workflow_dispatch' && inputs.devin_account && github.repository == 'zaimokuza-yoshiteru/dsh-acp-adapter'
+    if: github.event_name == 'workflow_dispatch' && inputs.devin_account && github.repository == 'sirnple/dsh-acp-adapter'
     runs-on: windows-2022
     timeout-minutes: 15
     environment: devin-e2e

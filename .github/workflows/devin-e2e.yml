@@ -29,7 +29,7 @@ concurrency:
 
 jobs:
   real-devin:
-    if: github.event_name == 'workflow_dispatch' && inputs.allow_model_usage == true && github.repository == 'zaimokuza-yoshiteru/dsh-acp-adapter'
+    if: github.event_name == 'workflow_dispatch' && inputs.allow_model_usage == true && github.repository == 'sirnple/dsh-acp-adapter'
     environment: devin-e2e
     timeout-minutes: ${{ matrix.os == 'windows-2022' && 30 || 20 }}
     strategy:

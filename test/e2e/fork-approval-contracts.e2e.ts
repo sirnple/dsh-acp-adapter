@@ -125,7 +125,7 @@ it('reports a blocked background step to the lead, finishes an authorized read, 
         panel: await page.locator('[data-session-panel]:visible').allTextContents(),
         visibleText: (await page.locator('body').innerText()).slice(0, 4000),
         adapterStyles: await page
-          .locator('head style[data-plugin="@zaimokuza/dsh-acp-adapter"][data-path]')
+          .locator('head style[data-plugin="@sirnple/dsh-acp-adapter"][data-path]')
           .evaluateAll((styles) => styles.map((node) => node.getAttribute('data-path'))),
         errors: pageErrors.map((message) => message.replace(/([?&](?:token|key)=)[^&#\s]+/gi, '$1…')),
       })
@@ -141,7 +141,7 @@ it('reports a blocked background step to the lead, finishes an authorized read, 
     const permitted = 'INDEPENDENT_READ_FINISHED'
     writeFileSync(join(cwd, 'independent.txt'), permitted)
     const policyEntry = createRequire(join(adapterDirectory, 'package.json')).resolve(
-      '@zaimokuza/dsh-acp-adapter/permission-policy',
+      '@sirnple/dsh-acp-adapter/permission-policy',
     )
     const { default: Policy } = await host.ctx.loader.import(pathToFileURL(policyEntry).href)
     await host.ctx.plugin(Policy)

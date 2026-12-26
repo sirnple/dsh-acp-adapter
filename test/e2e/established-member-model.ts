@@ -49,7 +49,7 @@ export async function checkEstablishedMemberModel(
   // /model and external clients can save directly through DSH. Keep that exact
   // stored selection through plugin restart to exercise the upgraded reader.
   const service = host.ctx.pluginManager
-  const owner = '@zaimokuza/dsh-acp-adapter'
+  const owner = '@sirnple/dsh-acp-adapter'
   await writeComposerDraft(page, sidebar.locator('[data-composer-input]'), '/model')
   await page.getByRole('option', { name: /^Model Select the model/ }).click()
   const response = page.waitForResponse((reply) => reply.url().includes('/api/subagents/selectModelByUser'))

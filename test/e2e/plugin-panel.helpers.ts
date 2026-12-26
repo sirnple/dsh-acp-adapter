@@ -1,6 +1,6 @@
 import type { Page, Locator } from 'playwright'
 
-export const ACP_PACKAGE = '@zaimokuza/dsh-acp-adapter'
+export const ACP_PACKAGE = '@sirnple/dsh-acp-adapter'
 
 /** RC.1 keeps the closed narrow sidebar inert; enter it through its native opener. */
 export async function openNativeSidebar(page: Page): Promise<void> {

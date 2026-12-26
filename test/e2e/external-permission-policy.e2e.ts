@@ -96,7 +96,7 @@ async function fixture() {
     const parent = required(host.ctx.agents.get(await ready))
     const url = page.url()
     const requireAdapter = createRequire(join(installedAdapterDirectory, 'package.json'))
-    const policyEntry = requireAdapter.resolve('@zaimokuza/dsh-acp-adapter/permission-policy')
+    const policyEntry = requireAdapter.resolve('@sirnple/dsh-acp-adapter/permission-policy')
     const { default: Policy } = await host.ctx.loader.import(pathToFileURL(policyEntry).href)
     expect(host.ctx.get('acpPermissionPolicy')).toBeUndefined()
     await host.ctx.plugin(Policy)

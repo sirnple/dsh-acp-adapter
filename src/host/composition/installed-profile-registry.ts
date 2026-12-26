@@ -846,7 +846,7 @@ export async function installInstalledProfileRegistry(
   // not leave that caller suspended forever: resolving the barrier lets the
   // authoritative route lookup fail closed below.  `resolve` is idempotent,
   // so normal initialization and disposal may safely race.
-  ctx.effect(() => () => ready.resolve(), '@zaimokuza/dsh-acp-adapter: release ACP route readiness waiters')
+  ctx.effect(() => () => ready.resolve(), '@sirnple/dsh-acp-adapter: release ACP route readiness waiters')
   // Facts are constructed by the sorted builder above, so their JSON is
   // canonical; a string compare replaces a deep-equal helper.
   let registeredKey = ''
@@ -1102,12 +1102,12 @@ export async function installInstalledProfileRegistry(
       }
       if (failures.length > 0) throw new AggregateError(failures, 'ACP registry cleanup failed')
     })
-  }, '@zaimokuza/dsh-acp-adapter: drain profile routes and projections before dependencies')
+  }, '@sirnple/dsh-acp-adapter: drain profile routes and projections before dependencies')
   const continuityLease = continuity.borrow(disposeResources)
   ctx.effect(function* () {
     yield disposeResources
     yield ctx.effect(() => () => continuityLease.close())
-  }, '@zaimokuza/dsh-acp-adapter: retain registry cleanup until Host shutdown')
+  }, '@sirnple/dsh-acp-adapter: retain registry cleanup until Host shutdown')
 
   // Initialize scope metadata only after its exact disposal chain is owned.
   // This setup is synchronous; Remote reads never create or replace the scope.

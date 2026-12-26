@@ -241,7 +241,7 @@ async function verifyCreator(route: 'other-agent' | 'opencode') {
     })
     await run({ label: 'enabled-call', fixtureAvailable: true, calls: [{ name: CREATOR_TOOL }] })
     const entry = (await host.ctx.pluginManager.listPlugins()).find(
-      (row) => row.moduleName === '@zaimokuza/dsh-acp-adapter',
+      (row) => row.moduleName === '@sirnple/dsh-acp-adapter',
     )
     if (entry === undefined) throw new Error('ACP plugin entry missing')
     expect(await host.ctx.pluginManager.setPluginEnabled(entry.entryId, false)).toMatchObject({

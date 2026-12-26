@@ -101,9 +101,7 @@ it('schedules and cancels lossless local storage maintenance in the plugin detai
       .filter({ hasText: en.storageTitle })
       .screenshot({ path: join(evidence, 'scheduled.png') })
     const manager = host.ctx.pluginManager
-    const plugin = required(
-      (await manager.listPlugins()).find((row) => row.moduleName === '@zaimokuza/dsh-acp-adapter'),
-    )
+    const plugin = required((await manager.listPlugins()).find((row) => row.moduleName === '@sirnple/dsh-acp-adapter'))
     await manager.setPluginEnabled(plugin.entryId, false)
     await manager.setPluginEnabled(plugin.entryId, true)
     const reclaimedBytes = await vi.waitFor(

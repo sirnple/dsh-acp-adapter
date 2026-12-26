@@ -412,9 +412,7 @@ it.skipIf(process.env.DSH_E2E_LIVE_OPENCODE_AI_APPROVAL !== '1')(
           expect(summary).toContain(marker)
           for (const value of cookieValues) expect(summary).not.toContain(value)
           const manager = host.ctx.pluginManager
-          const entry = required(
-            (await manager.listPlugins()).find((p) => p.moduleName === '@zaimokuza/dsh-acp-adapter'),
-          )
+          const entry = required((await manager.listPlugins()).find((p) => p.moduleName === '@sirnple/dsh-acp-adapter'))
           const routed = () => instance.ctx.llm.listProviders().some((p) => p.id === 'acp-local')
           expect(await manager.setPluginEnabled(entry.entryId, false)).toMatchObject({ application: 'applied' })
           await vi.waitFor(() => expect(routed()).toBe(false))

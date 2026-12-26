@@ -140,7 +140,7 @@ node scripts/check-devin-live.ts "$(command -v devin)"
   release=0.2.3-alpha.4.5
   git archive "v$release" package.json pnpm-lock.yaml pnpm-workspace.yaml | tar -x -C "$baseline"
   (cd "$baseline" && pnpm install --frozen-lockfile)
-  old="$(npm pack --ignore-scripts --silent --pack-destination "$dir" "@zaimokuza/dsh-acp-adapter@$release")"
+  old="$(npm pack --ignore-scripts --silent --pack-destination "$dir" "@sirnple/dsh-acp-adapter@$release")"
   node scripts/verify-cli-upgrade.mjs "$dir/$old" "$candidate" "$baseline"
 )
 ```

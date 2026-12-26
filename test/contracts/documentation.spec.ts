@@ -80,7 +80,7 @@ describe('public documentation contract', () => {
     const en = read('README.en.md')
     const { name } = JSON.parse(read('package.json'))
     const installSpecs = (guide: string) =>
-      [...guide.matchAll(/@zaimokuza\/dsh-acp-adapter@([\w.-]+)/g)].map((match) => match[1]).sort()
+      [...guide.matchAll(/@sirnple\/dsh-acp-adapter@([\w.-]+)/g)].map((match) => match[1]).sort()
     expect(installSpecs(zh)).toEqual(installSpecs(en))
     expect(installSpecs(zh).length).toBeGreaterThanOrEqual(2)
     for (const spec of installSpecs(zh)) expect(spec).toMatch(/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/)
@@ -94,7 +94,7 @@ describe('public documentation contract', () => {
       for (const agent of ['Devin', 'Codex', 'Claude']) expect(guide).toContain(agent)
       expect(guide).toContain(name)
       expect(guide).toContain('`latest`')
-      expect(guide).not.toMatch(/\badd\s+@zaimokuza\/dsh-acp-adapter(?:\s|$)/m)
+      expect(guide).not.toMatch(/\badd\s+@sirnple\/dsh-acp-adapter(?:\s|$)/m)
     }
   })
 

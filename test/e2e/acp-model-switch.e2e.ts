@@ -120,7 +120,7 @@ async function startNamedSwitch(host: Host, preset = 'standard') {
 
 async function restartAdapter(host: Host) {
   const manager = host.ctx.pluginManager
-  const plugin = required((await manager.listPlugins()).find((p) => p.moduleName === '@zaimokuza/dsh-acp-adapter'))
+  const plugin = required((await manager.listPlugins()).find((p) => p.moduleName === '@sirnple/dsh-acp-adapter'))
   expect(await manager.setPluginEnabled(plugin.entryId, false)).toMatchObject({ application: 'applied' })
   expect(await manager.setPluginEnabled(plugin.entryId, true)).toMatchObject({ application: 'applied' })
   await vi.waitFor(() => expect(host.ctx.llm.listProviders().some((p) => p.id === provider)).toBe(true))
@@ -340,7 +340,7 @@ it('recovers an unacknowledged switch on the original session after the plugin i
     void pending.catch(() => {})
     await vi.waitFor(() => expect(run.events().some((e) => e.applied === 'b')).toBe(true), { timeout: 10000 })
     const manager = host.ctx.pluginManager
-    const plugin = (await manager.listPlugins()).find((row) => row.moduleName === '@zaimokuza/dsh-acp-adapter')!
+    const plugin = (await manager.listPlugins()).find((row) => row.moduleName === '@sirnple/dsh-acp-adapter')!
     expect(await manager.setPluginEnabled(plugin.entryId, false)).toMatchObject({ application: 'applied' })
     expect((await pending).kind).not.toBe('completed')
     expect(run.header()).toBe('a')
@@ -520,7 +520,7 @@ it('restores the last confirmed named choice of a legacy conversation without se
     expect((await run.submit('SECOND')).kind).toBe('completed')
     const original = run.prompts()[0]!.session
     const manager = host.ctx.pluginManager
-    const plugin = (await manager.listPlugins()).find((entry) => entry.moduleName === '@zaimokuza/dsh-acp-adapter')!
+    const plugin = (await manager.listPlugins()).find((entry) => entry.moduleName === '@sirnple/dsh-acp-adapter')!
     expect(await manager.setPluginEnabled(plugin.entryId, false)).toMatchObject({ application: 'applied' })
     expect(await manager.setPluginEnabled(plugin.entryId, true)).toMatchObject({ application: 'applied' })
     await expect.poll(() => run.agent.model.current()?.model).toBe('b')
@@ -556,7 +556,7 @@ it('keeps input available when the original Agent reloads with a renamed model s
     const run = await start(host, 'standard', true)
     const session = run.agent.session
     const manager = host.ctx.pluginManager
-    const plugin = (await manager.listPlugins()).find((entry) => entry.moduleName === '@zaimokuza/dsh-acp-adapter')!
+    const plugin = (await manager.listPlugins()).find((entry) => entry.moduleName === '@sirnple/dsh-acp-adapter')!
     expect(await manager.setPluginEnabled(plugin.entryId, false)).toMatchObject({ application: 'applied' })
     run.fault('renamed-selector')
     expect(await manager.setPluginEnabled(plugin.entryId, true)).toMatchObject({ application: 'applied' })

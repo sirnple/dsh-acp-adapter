@@ -68,8 +68,8 @@ WorkBuddy Code CLI 与 CodeBuddy 共用入口。WorkBuddy 桌面内嵌程序和�
 ### 如何添加专有行为
 
 1. 用通用配置复现问题，记录脱敏后的握手、声明能力和触发问题的请求或通知。先确认标准协议无法表达该差异。
-2. 在 `src/agents/` 添加针对该 Agent 的小函数或常量，由 `compatibility.ts` 组合探测与连接参数。共用 [config-options.ts](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/main/src/contract/config-options.ts) 分类选项，写入时使用 Agent 原始 ID。
+2. 在 `src/agents/` 添加针对该 Agent 的小函数或常量，由 `compatibility.ts` 组合探测与连接参数。共用 [config-options.ts](https://github.com/sirnple/dsh-acp-adapter/blob/main/src/contract/config-options.ts) 分类选项，写入时使用 Agent 原始 ID。
 3. 让现有模块处理会话、取消、持久化及审批。工具解析器仅返回身份线索，工具桥仍须核对当前会话和工具定义。模型审查由 `src/host/approval-review/` 负责。
 4. 在实际消费路径测试匹配和不匹配的身份。涉及委派或会话重连时，再覆盖取消、迟到通知、停用及跨会话隔离。
 
-**以 CodeBuddy 为例**。具名连接须匹配 `codebuddy-code`。省略 `agentInfo` 时，插件可识别直启的 `codebuddy --acp`、`codebuddy-code --acp`，或显式绑定 `runtime: codebuddy` 的目录式 `npx @tencent-ai/codebuddy-code --acp`。旧包装脚本若只提供 runtime，可在取消后恢复，但这项兼容不允许推断切模能力或工具归属。见[恢复测试](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/blob/main/test/unit/runtime/session-runtime-restore.spec.ts)。
+**以 CodeBuddy 为例**。具名连接须匹配 `codebuddy-code`。省略 `agentInfo` 时，插件可识别直启的 `codebuddy --acp`、`codebuddy-code --acp`，或显式绑定 `runtime: codebuddy` 的目录式 `npx @tencent-ai/codebuddy-code --acp`。旧包装脚本若只提供 runtime，可在取消后恢复，但这项兼容不允许推断切模能力或工具归属。见[恢复测试](https://github.com/sirnple/dsh-acp-adapter/blob/main/test/unit/runtime/session-runtime-restore.spec.ts)。

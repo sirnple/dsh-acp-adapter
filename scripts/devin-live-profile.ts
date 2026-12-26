@@ -1,5 +1,5 @@
 /** Shared published profile composition for the real run and zero-inference preflight. */
-export const DEVIN_LIVE_BUNDLES = ['@deepseek-ai/dsh-base', '@zaimokuza/dsh-acp-adapter']
+export const DEVIN_LIVE_BUNDLES = ['@deepseek-ai/dsh-base', '@sirnple/dsh-acp-adapter']
 
 export function devinLiveProfilePatch(workspace: string) {
   return [

@@ -377,9 +377,7 @@ try {
   const bundles = DEVIN_LIVE_BUNDLES
   initProfile(profileDir, bundles)
   for (const name of bundles) {
-    const directory = name.startsWith('@zaimokuza/')
-      ? packageRoot
-      : dirname(requireHost.resolve(`${name}/package.json`))
+    const directory = name.startsWith('@sirnple/') ? packageRoot : dirname(requireHost.resolve(`${name}/package.json`))
     const link = join(profileDir, 'node_modules', name)
     await mkdir(dirname(link), { recursive: true })
     await symlink(directory, link, 'junction')

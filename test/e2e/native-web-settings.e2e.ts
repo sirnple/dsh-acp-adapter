@@ -98,7 +98,7 @@ it('keeps native Search/Fetch settings and Flash labels independent of the loade
 
     const inventory = await openPlugins(page)
     expect(await inventory.locator('[data-plugin-item="web-search"]').count()).toBe(1)
-    expect(await inventory.locator('[data-plugin-package="@zaimokuza/dsh-acp-adapter"]').count()).toBe(1)
+    expect(await inventory.locator('[data-plugin-package="@sirnple/dsh-acp-adapter"]').count()).toBe(1)
     let detail = await openWebSearch(page)
     const search = () => required(page).locator('#plugin-config-web-search-provider')
     const fetch = () => required(page).locator('#plugin-config-web-fetch-provider')

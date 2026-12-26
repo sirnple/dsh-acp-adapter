@@ -91,7 +91,7 @@ jobs:
             /pnpm-workspace.yaml
       - name: Check Windows Graphics Capture with a disposable window on the runner desktop
         if: >-
-          runner.os == 'Windows' && github.repository == 'zaimokuza-yoshiteru/dsh-acp-adapter' &&
+          runner.os == 'Windows' && github.repository == 'sirnple/dsh-acp-adapter' &&
           (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
         run: node scripts/check-windows-capture.mjs
       - name: Verify the package, official agy and quota UI as an ordinary Windows user
@@ -196,7 +196,7 @@ jobs:
           set -euo pipefail
           baseline="$PWD/.local/upgrade-baseline"
           (cd "$baseline" && pnpm install --frozen-lockfile --store-dir "$RUNNER_TEMP/pnpm-store-plugin")
-          release="$(npm pack --ignore-scripts --silent --pack-destination "$RUNNER_TEMP" @zaimokuza/dsh-acp-adapter@0.2.3-alpha.4.5)"
+          release="$(npm pack --ignore-scripts --silent --pack-destination "$RUNNER_TEMP" @sirnple/dsh-acp-adapter@0.2.3-alpha.4.5)"
           node scripts/verify-cli-upgrade.mjs "$RUNNER_TEMP/$release" "$TARBALL" "$baseline"
 
   ui-plan:

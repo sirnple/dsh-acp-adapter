@@ -39,8 +39,8 @@
 ### 发布后
 
 ```sh
-npm view @zaimokuza/dsh-acp-adapter dist-tags --json
-npm view '@zaimokuza/dsh-acp-adapter@<version>' version dist.integrity dist.tarball
+npm view @sirnple/dsh-acp-adapter dist-tags --json
+npm view '@sirnple/dsh-acp-adapter@<version>' version dist.integrity dist.tarball
 ```
 
 1. 核对 npm 通道、版本、下载地址和校验值，确认 GitHub Release 中的 `.tgz` 与 npm 下载包一致。GitHub 自动生成的 Source code ZIP/TAR 只包含源码。
