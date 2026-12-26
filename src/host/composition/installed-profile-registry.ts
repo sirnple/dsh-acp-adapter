@@ -949,10 +949,9 @@ export async function installInstalledProfileRegistry(
                       if (profile?.env?.[AGY_DSH_ALLOW_ENV] !== '1') return undefined
                       const added = await ensureAntigravityMcpAllowRule(serverName, profile.env)
                       if (!added.changed) return undefined
-                      return () =>
-                        removeAntigravityMcpAllowRule(serverName, profile.env, process.platform, added.path).then(
-                          () => undefined,
-                        )
+                      return async () => {
+                        await removeAntigravityMcpAllowRule(serverName, profile.env, process.platform, added.path)
+                      }
                     }
                   : undefined,
               ),

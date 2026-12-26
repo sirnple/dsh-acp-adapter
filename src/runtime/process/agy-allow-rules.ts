@@ -23,10 +23,7 @@ export function agySettingsPath(env: Environment = process.env, platform: string
   const home =
     (platform === 'win32'
       ? env.USERPROFILE?.trim() || env.HOME?.trim()
-      : env.HOME?.trim() || env.USERPROFILE?.trim()) ||
-    process.env.USERPROFILE?.trim() ||
-    process.env.HOME?.trim() ||
-    homedir()
+      : env.HOME?.trim() || env.USERPROFILE?.trim()) || homedir()
   return join(home, '.gemini', 'antigravity-cli', 'settings.json')
 }
 

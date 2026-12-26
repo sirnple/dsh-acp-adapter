@@ -13,14 +13,15 @@ export function hasExplicitGoalResume(
 ): boolean {
   if (
     !Array.isArray(events) ||
+    interruptedStepStartSeq === undefined ||
     !Number.isSafeInteger(interruptedStepStartSeq) ||
     !Number.isSafeInteger(currentStepStartSeq) ||
-    currentStepStartSeq <= interruptedStepStartSeq!
+    currentStepStartSeq <= interruptedStepStartSeq
   )
     return false
   return events.some((event) => {
     if (
-      event.seq <= interruptedStepStartSeq! ||
+      event.seq <= interruptedStepStartSeq ||
       event.seq > currentStepStartSeq ||
       event.type !== 'goal/change' ||
       event.data === null ||

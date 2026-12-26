@@ -119,7 +119,7 @@ function nonNegativeInteger(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined
 }
 
-/** `null`/`undefined` means an omitted bucket; `null` also flags invalid input. */
+/** Missing buckets return undefined; malformed values return null so callers can reject them. */
 function optionalBucket(value: unknown): number | undefined | null {
   if (value === undefined || value === null) return undefined
   return nonNegativeInteger(value) ?? null
