@@ -11,7 +11,7 @@
     "acp",
     "ai-agents"
   ],
-  "license": "MIT",
+  "license": "MIT-0",
   "type": "module",
   "publishConfig": {
     "access": "public"
