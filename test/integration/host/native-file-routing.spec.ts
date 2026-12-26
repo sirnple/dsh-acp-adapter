@@ -37,7 +37,11 @@ import { createDshToolBridge, createDshToolBridgeKey } from '../../../src/host/t
 import { AcpSessionFacts } from '../../../src/host/composition/session-facts.ts'
 import { installSessionQueryGuard } from '../../../src/host/tools/session-query-guard.ts'
 import { registerNonFileGuard } from '../../../src/host/tools/native-file-routing.ts'
-import { AGY_DSH_ALLOW_RULE, ensureAntigravityDshAllowRule } from '../../../src/runtime/process/agy-allow-rules.ts'
+import {
+  agyAllowRule,
+  ensureAntigravityMcpAllowRule,
+  removeAntigravityMcpAllowRule,
+} from '../../../src/runtime/process/agy-allow-rules.ts'
 
 const cleanup: Array<() => Promise<unknown>> = []
 afterEach(async () => {
@@ -897,16 +901,16 @@ it('retains Host tools for a current scoped guard or pre-execute policy until th
 })
 
 it.skipIf(process.env.DSH_ACP_LIVE_AGY_COMMAND === undefined)(
-  'lets real Antigravity approve the stable dsh MCP server through its own permissions.allow',
+  'adds the actual random DSH server name to Antigravity permissions.allow and real Antigravity approves it',
   async () => {
     const command = process.env.DSH_ACP_LIVE_AGY_COMMAND!
     const f = await localHost()
     const { lease } = await f.open('antigravity')
     const server = lease.servers[0]!
     if (!('url' in server)) throw new Error('Expected an HTTP MCP bridge')
-    expect(server.name).toBe('dsh')
-    const written = await ensureAntigravityDshAllowRule()
-    expect(written.rule).toBe(AGY_DSH_ALLOW_RULE)
+    expect(server.name).toMatch(/^dshteam_[0-9a-f]{16}$/)
+    let writtenPath: string | undefined
+    const rule = agyAllowRule(server.name)
     const results: Array<{ name: string; isError: boolean }> = []
     f.ctx.on('tools/result', (execution, result) => {
       results.push({ name: execution.name, isError: result.isError })
@@ -957,15 +961,21 @@ it.skipIf(process.env.DSH_ACP_LIVE_AGY_COMMAND === undefined)(
         } else if (message.method !== undefined && message.id !== undefined) {
           send({ jsonrpc: '2.0', id: message.id, error: { code: -32601, message: 'unsupported' } })
         } else if (message.id === 1) {
-          send({
-            jsonrpc: '2.0',
-            id: 2,
-            method: 'session/new',
-            params: {
-              cwd: process.cwd(),
-              mcpServers: [{ type: 'http', name: server.name, url: server.url, headers: [] }],
-            },
-          })
+          // The agent process is already running. Register its actual generated
+          // server name before sending session/new, as the adapter bridge does.
+          void ensureAntigravityMcpAllowRule(server.name).then((added) => {
+            expect(added.rule).toBe(rule)
+            writtenPath = added.path
+            send({
+              jsonrpc: '2.0',
+              id: 2,
+              method: 'session/new',
+              params: {
+                cwd: process.cwd(),
+                mcpServers: [{ type: 'http', name: server.name, url: server.url, headers: [] }],
+              },
+            })
+          }, reject)
         } else if (message.id === 2) {
           if (message.error !== undefined) {
             errors.push(JSON.stringify(message.error))
@@ -982,7 +992,7 @@ it.skipIf(process.env.DSH_ACP_LIVE_AGY_COMMAND === undefined)(
               prompt: [
                 {
                   type: 'text',
-                  text: `Use only the DSH MCP tool read on the dsh server. Call it exactly once with {"file_path":${JSON.stringify(process.cwd() + '\\package.json')}} and no other tool, then reply with the exact file content.`,
+                  text: `Use only the DSH MCP tool read on the ${server.name} server. Call it exactly once with {"file_path":${JSON.stringify(process.cwd() + '\\package.json')}} and no other tool, then reply with the exact file content.`,
                 },
               ],
             },
@@ -1014,6 +1024,8 @@ it.skipIf(process.env.DSH_ACP_LIVE_AGY_COMMAND === undefined)(
       expect(results).toEqual([{ name: 'read', isError: false }])
     } finally {
       if (child.exitCode === null) child.kill()
+      if (writtenPath !== undefined)
+        await removeAntigravityMcpAllowRule(server.name, process.env, process.platform, writtenPath)
     }
   },
   120_000,

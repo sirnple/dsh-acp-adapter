@@ -27,7 +27,7 @@ Choose Devin, Codex, Claude Agent, OpenCode, Antigravity or CodeBuddy in the **D
 | 0.3.0-rc.5    | `@zaimokuza/dsh-acp-adapter@0.3.0-rc.5.2`    |
 | 0.3.0-alpha.1 | `@zaimokuza/dsh-acp-adapter@0.3.0-alpha.1.1` |
 
-> This repository is the `sirnple` fork. Its current package version is `@zaimokuza/dsh-acp-adapter@0.3.0-rc.5.2-sirnple.3`, installed from a local tarball and not published to npm. The table above keeps the upstream official npm versions.
+> This repository is the `sirnple` fork. Its current package version is `@zaimokuza/dsh-acp-adapter@0.3.0-rc.5.2-sirnple.4`, installed from a local tarball and not published to npm. The table above keeps the upstream official npm versions.
 
 **Updating an npm install** Go to **Plugins → Installed → ACP adapter → Versions** and select **Check again**. Expand the list, enable **Show prereleases**, then select **Update** beside the compatible version and confirm. The version list is unavailable for local packages and Git installs.
 

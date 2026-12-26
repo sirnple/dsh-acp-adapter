@@ -39,14 +39,31 @@ it('revokes a title-only manual target without granting identity or cancelling i
       return () => listeners.delete(name)
     },
   } as unknown as Context
-  const lease = await createDshToolBridge(ctx, agent.id, { mcpCapabilities: { http: true } }, 'antigravity', [
-    ...definitions.values(),
-  ])
+  let readyName: string | undefined
+  let released = 0
+  const lease = await createDshToolBridge(
+    ctx,
+    agent.id,
+    { mcpCapabilities: { http: true } },
+    'antigravity',
+    [...definitions.values()],
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    async (name) => {
+      readyName = name
+      return () => {
+        released += 1
+      }
+    },
+  )
   if (lease === undefined) throw new Error('Missing bridge fixture')
   cleanups.push(() => lease.close())
   lease.beginPrompt(new AbortController().signal)
   const server = lease.servers[0]!
-  expect(server.name).toBe('dsh')
+  expect(server.name).toMatch(/^dshteam_[0-9a-f]{16}$/)
+  expect(readyName).toBe(server.name)
   const request: acp.RequestPermissionRequest = {
     sessionId: 'acp',
     toolCall: { toolCallId: 'title-only', title: `${server.name}_target` },
@@ -81,6 +98,10 @@ it('revokes a title-only manual target without granting identity or cancelling i
   expect(lease.signal.aborted).toBe(false)
   expect(await lease.inspectPermission!(native)).toMatchObject({ reason: 'identity-unmatched' })
   expect(lease.permissionSignal!(native)).toBeUndefined()
+  await lease.close()
+  expect(released).toBe(1)
+  await lease.close()
+  expect(released).toBe(1)
 })
 
 it.each(['unchanged', 'ended', 'replaced', 'unattended', 'worktree', 'worktree-revoked', 'worktree-extra'] as const)(

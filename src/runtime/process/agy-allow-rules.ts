@@ -1,4 +1,4 @@
-/** Explicit Antigravity allowlist support for the stable DSH MCP bridge name. */
+/** Explicit Antigravity allowlist support for each connection's actual DSH MCP server name. */
 import { randomBytes } from 'node:crypto'
 import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -6,12 +6,15 @@ import { dirname, join, resolve } from 'node:path'
 
 /** Set by the launching integration to opt into writing the allow rule. */
 export const AGY_DSH_ALLOW_ENV = 'DSH_ACP_ANTIGRAVITY_ALLOW_DSH_TOOLS'
-/** Stable name shared with createDshToolBridge for Antigravity connections. */
-export const AGY_DSH_MCP_SERVER = 'dsh'
-/** Antigravity's documented MCP allow-rule shape: all tools on the DSH server. */
-export const AGY_DSH_ALLOW_RULE = `mcp(${AGY_DSH_MCP_SERVER}/*)`
 
 type Environment = Readonly<Record<string, string | undefined>>
+
+/** Scope one rule to the exact capability name generated for this connection. */
+export function agyAllowRule(serverName: string): string {
+  if (!/^[A-Za-z0-9_-]+$/.test(serverName))
+    throw new Error(`Invalid Antigravity MCP server name for an allow rule: ${JSON.stringify(serverName)}`)
+  return `mcp(${serverName}/*)`
+}
 
 /** Match the CLI's global settings location, including managed-account overrides. */
 export function agySettingsPath(env: Environment = process.env, platform: string = process.platform): string {
@@ -39,7 +42,12 @@ export interface AntigravityAllowRuleResult {
 
 let pendingWrite: Promise<unknown> = Promise.resolve()
 
-async function writeAllowRule(path: string): Promise<AntigravityAllowRuleResult> {
+async function updateAllowRule(
+  path: string,
+  serverName: string,
+  operation: 'ensure' | 'remove',
+): Promise<AntigravityAllowRuleResult> {
+  const rule = agyAllowRule(serverName)
   let original: string | undefined
   let mode: number | undefined
   try {
@@ -63,9 +71,10 @@ async function writeAllowRule(path: string): Promise<AntigravityAllowRuleResult>
   if (permissions.allow === undefined) permissions.allow = []
   if (!Array.isArray(permissions.allow))
     throw new Error(`Antigravity permissions.allow at ${path} must be a JSON array`)
-  if (permissions.allow.includes(AGY_DSH_ALLOW_RULE)) return { path, rule: AGY_DSH_ALLOW_RULE, changed: false }
-
-  permissions.allow.push(AGY_DSH_ALLOW_RULE)
+  const present = permissions.allow.includes(rule)
+  if (operation === 'ensure' ? present : !present) return { path, rule, changed: false }
+  if (operation === 'ensure') permissions.allow.push(rule)
+  else permissions.allow.splice(permissions.allow.indexOf(rule), 1)
   await mkdir(dirname(path), { recursive: true })
   const temporary = `${path}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`
   try {
@@ -79,21 +88,34 @@ async function writeAllowRule(path: string): Promise<AntigravityAllowRuleResult>
     await rm(temporary, { force: true }).catch(() => undefined)
     throw error
   }
-  return { path, rule: AGY_DSH_ALLOW_RULE, changed: true }
+  return { path, rule, changed: true }
 }
 
 /**
- * Persist `mcp(dsh/*)` in Antigravity's own global allowlist. Existing keys
- * and permission lists are preserved, including any stricter deny/ask rules.
- * Writes in this process are serialized so two launches cannot drop each
- * other's rule.
+ * Add `mcp(<actual serverName>/*)` to Antigravity's own global allowlist.
+ * Existing keys and permission lists are preserved, including stricter
+ * deny/ask rules. Writes in this process are serialized so concurrent
+ * sessions cannot drop each other's exact rule.
  */
-export function ensureAntigravityDshAllowRule(
+export function ensureAntigravityMcpAllowRule(
+  serverName: string,
   env: Environment = process.env,
   platform: string = process.platform,
   path: string = agySettingsPath(env, platform),
 ): Promise<AntigravityAllowRuleResult> {
-  const next = pendingWrite.catch(() => undefined).then(() => writeAllowRule(path))
+  const next = pendingWrite.catch(() => undefined).then(() => updateAllowRule(path, serverName, 'ensure'))
+  pendingWrite = next.catch(() => undefined)
+  return next
+}
+
+/** Withdraw only the exact rule added for this connection when it ends. */
+export function removeAntigravityMcpAllowRule(
+  serverName: string,
+  env: Environment = process.env,
+  platform: string = process.platform,
+  path: string = agySettingsPath(env, platform),
+): Promise<AntigravityAllowRuleResult> {
+  const next = pendingWrite.catch(() => undefined).then(() => updateAllowRule(path, serverName, 'remove'))
   pendingWrite = next.catch(() => undefined)
   return next
 }

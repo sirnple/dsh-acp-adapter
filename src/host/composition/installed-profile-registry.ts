@@ -12,6 +12,11 @@ import { resolveTerminalJobs } from './terminal-jobs.ts'
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createDshToolBridge, createDshToolBridgeKey } from '../tools/bridge.ts'
+import {
+  AGY_DSH_ALLOW_ENV,
+  ensureAntigravityMcpAllowRule,
+  removeAntigravityMcpAllowRule,
+} from '../../runtime/process/agy-allow-rules.ts'
 import { installSessionQueryGuard } from '../tools/session-query-guard.ts'
 import { installStepToolAdmissions } from '../tools/step-tool-admissions.ts'
 import { ensureHostLiveDiagnostics } from './live-diagnostics.ts'
@@ -938,6 +943,18 @@ export async function installInstalledProfileRegistry(
                 reviewIntents,
                 () => nativeFiles(sessionId),
                 () => projectTools(sessionId),
+                wireProfile === 'antigravity'
+                  ? async (serverName) => {
+                      const profile = activeAgents[id]
+                      if (profile?.env?.[AGY_DSH_ALLOW_ENV] !== '1') return undefined
+                      const added = await ensureAntigravityMcpAllowRule(serverName, profile.env)
+                      if (!added.changed) return undefined
+                      return () =>
+                        removeAntigravityMcpAllowRule(serverName, profile.env, process.platform, added.path).then(
+                          () => undefined,
+                        )
+                    }
+                  : undefined,
               ),
             (sessionId, schemas) =>
               toolBridgeKey(

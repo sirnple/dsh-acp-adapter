@@ -32,7 +32,6 @@ import { AcpHostSettlementError } from '../../runtime/session/mcp-lease.ts'
 import type { AcpMcpLease } from '../../runtime/session/mcp-lease.ts'
 import { bridgeToolIdentity } from './bridge-tool-identity.ts'
 import { withDshTeamPermissionPresentation } from '../../domain/policy/permissions.ts'
-import { AGY_DSH_MCP_SERVER } from '../../runtime/process/agy-allow-rules.ts'
 import {
   isAntigravityInteractionCall,
   antigravityCompatibility,
@@ -390,6 +389,7 @@ export async function createDshToolBridge(
   reviewIntents?: ApprovalReviewIntents,
   readNativeFileTools?: ReadNativeFileTools,
   readOpenCodeProjectTools?: () => readonly string[],
+  onServerReady?: (serverName: string) => Promise<(() => Promise<void> | void) | undefined>,
 ): Promise<AcpMcpLease | undefined> {
   const trace = ctx.get('acpLiveDiagnostics', false)
   const liveDiagnosticTraceEnabled = () => trace?.enabled() === true
@@ -616,9 +616,7 @@ export async function createDshToolBridge(
     return retained === undefined
   }
   const nonce = randomBytes(8).toString('hex')
-  // Antigravity allow rules require an exact MCP server name. Keep its DSH
-  // bridge name stable so the fork can write `mcp(dsh/*)` to its allowlist.
-  const serverName = wireProfile === 'devin' || wireProfile === 'antigravity' ? AGY_DSH_MCP_SERVER : `dshteam_${nonce}`
+  const serverName = wireProfile === 'devin' ? 'dsh' : `dshteam_${nonce}`
   const fileDiffReceipts = new FileDiffReceipts(serverName)
   const path = `/${randomBytes(32).toString('hex')}`
   // The connection owns caller identity. Keep native tool names intact so
@@ -1336,6 +1334,7 @@ export async function createDshToolBridge(
           },
         ]
   let closing: Promise<void> | undefined
+  let releaseServerName: (() => Promise<void> | void) | undefined
   const listeners: Array<() => unknown> = []
   const lease: AcpMcpLease = {
     signal: lifetime.signal,
@@ -1707,6 +1706,11 @@ export async function createDshToolBridge(
         await waitWithin(closed, graceMs)
         await waitWithin(Promise.allSettled([...sessions].map((server) => server.close())), graceMs)
         await waitWithin(waitForAcceptedCalls(), graceMs)
+        try {
+          await releaseServerName?.()
+        } catch (error) {
+          ctx.logger.warn(`ACP DSH tools allow-rule cleanup failed: ${String(error)}`)
+        }
       })()
       return closing.then(async () => {
         // Owner-triggered close must not await its own disposer. Ordinary
@@ -1756,5 +1760,13 @@ export async function createDshToolBridge(
       refreshDirectory()
     }),
   )
+  if (onServerReady !== undefined) {
+    try {
+      releaseServerName = await onServerReady(serverName)
+    } catch (error) {
+      await lease.close()
+      throw error
+    }
+  }
   return lease
 }

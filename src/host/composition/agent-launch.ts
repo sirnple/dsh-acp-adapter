@@ -6,7 +6,7 @@ import { acpLaunchEnvironment, profileLauncher } from '../../domain/session/laun
 import { buildAcpSpawnPlan } from '../../domain/policy/sandbox.ts'
 import type { AcpRuntimeLaunch } from '../../runtime/session/session-runtime.ts'
 import { prepareAgyPreToolUseLaunch } from '../../runtime/process/agy-pre-tool-use.ts'
-import { AGY_DSH_ALLOW_ENV, ensureAntigravityDshAllowRule } from '../../runtime/process/agy-allow-rules.ts'
+import { AGY_DSH_ALLOW_ENV } from '../../runtime/process/agy-allow-rules.ts'
 import { prepareOpenCodeProjectPermissions } from '../../runtime/process/opencode-project-permissions.ts'
 import { isAbsolute } from 'node:path'
 import { windowsAgentCommand } from '../../runtime/process/windows-npm-launch.ts'
@@ -54,11 +54,9 @@ export async function prepareAgentLaunch(
   host?: { projectDirectory?: string; subprocess: SubprocessSeam; signal: AbortSignal },
 ): Promise<AcpRuntimeLaunch> {
   let env = await acpLaunchEnvironment({ config })
-  if (runtime === 'antigravity') {
-    const allowDshTools = env[AGY_DSH_ALLOW_ENV] === '1'
-    delete env[AGY_DSH_ALLOW_ENV]
-    if (allowDshTools) await ensureAntigravityDshAllowRule(env)
-  }
+  // Internal launch opt-in consumed by the bridge when it publishes its
+  // capability-scoped server name; never forward it to the Agent itself.
+  if (runtime === 'antigravity') delete env[AGY_DSH_ALLOW_ENV]
   // Discovery can initialize this process before MCP tools become available;
   // the same connection needs the bypass when its first DSH session is opened.
   if (runtime === 'codex' || runtime === 'devin') env = loopbackEnvironment(env, ['127.0.0.1'])

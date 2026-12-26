@@ -4,6 +4,20 @@
 
 This log also covers release candidates. Check [GitHub Releases](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases) for published installation commands, dates and package checksums.
 
+## 0.3.0-rc.5.2-sirnple.4
+
+### 中文
+
+- 保留上游每个连接随机生成的 `dshteam_<nonce>` 服务器名，撤回 `sirnple.3` 将其固定为 `dsh` 的做法。随机名用于区分连接与缓存，不应用固定名替换。
+- 改为在 `createDshToolBridge` 生成实际名称后、向 Antigravity 返回 MCP 服务器配置前，由启动集成回调把精确规则 `mcp(dshteam_<nonce>/*)` 写入该账号的 `permissions.allow`。规则只覆盖当前桥及其公布的工具，不覆盖其他会话或其他名为 `dsh` 的服务器。
+- 正常关闭桥时只移除本次添加的精确规则；同一进程中的增删按顺序写入，保留其他设置及 `deny`/`ask`。进程被强制终止可能留下一条只匹配该一次性随机名的规则，该名称不会被复用。`sirnple.3` 已由本版本取代。
+
+### English
+
+- Keeps the upstream per-connection random `dshteam_<nonce>` server name and withdraws the `sirnple.3` change that fixed it to `dsh`. The random name distinguishes connections and their caches and must not be replaced by a shared name.
+- After `createDshToolBridge` generates the actual name and before Antigravity receives its MCP server configuration, a launch-integration callback now writes the exact rule `mcp(dshteam_<nonce>/*)` to that account's `permissions.allow`. The rule covers only this bridge and its advertised tools, not other sessions or another server named `dsh`.
+- Normal bridge closure removes only the exact rule this session added. Adds and removals are serialized within one process and preserve other settings plus `deny`/`ask`. A forcibly terminated process can leave one rule for its one-time random name, which is never reused. This release supersedes `sirnple.3`.
+
 ## 0.3.0-rc.5.2-sirnple.3
 
 ### 中文

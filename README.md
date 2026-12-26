@@ -27,7 +27,7 @@
 | 0.3.0-rc.5    | `@zaimokuza/dsh-acp-adapter@0.3.0-rc.5.2`    |
 | 0.3.0-alpha.1 | `@zaimokuza/dsh-acp-adapter@0.3.0-alpha.1.1` |
 
-> 本仓库是 `sirnple` 维护的 fork，当前包版本为 `@zaimokuza/dsh-acp-adapter@0.3.0-rc.5.2-sirnple.3`，通过本地 tarball 安装，不发布到 npm。上表保留上游官方 npm 版本。
+> 本仓库是 `sirnple` 维护的 fork，当前包版本为 `@zaimokuza/dsh-acp-adapter@0.3.0-rc.5.2-sirnple.4`，通过本地 tarball 安装，不发布到 npm。上表保留上游官方 npm 版本。
 
 **通过 npm 包名安装后更新**　打开 **插件 → 已安装 → ACP 适配器 → 版本**，点击 **重新检查**。展开列表，勾选 **显示预发布版本**，在匹配的版本旁点击 **更新** 并确认。通过本地包或 Git 安装时，详情页没有这份版本列表。
 
