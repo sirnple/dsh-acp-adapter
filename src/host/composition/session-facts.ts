@@ -254,6 +254,7 @@ export function acpSessionView(
     },
     header: session.header,
     inheritedEventCount: session.inheritedEventCount,
+    snapshotEvents: () => session.snapshotEvents(),
     get workingDirectory() {
       return ctx.get('workingDirectory')?.get(session)
     },

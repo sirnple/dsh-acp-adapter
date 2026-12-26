@@ -337,6 +337,8 @@ export interface SessionLike {
   readonly inheritedEventCount?: number
   readonly seq: number
   readonly facts: SessionFacts
+  /** Current committed event snapshot for bounded native-action authorization. */
+  snapshotEvents?(): readonly SessionEventLike[]
   /** Current effective DSH model-facing snapshots, without replaying ordinary history. */
   currentModelContextSnapshots?(): readonly ModelContextSnapshot[]
   append?(type: string, data: unknown): unknown

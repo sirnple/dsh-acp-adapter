@@ -148,6 +148,7 @@ import type { ConfirmedNamedModelSwitch, NamedModelSteps } from './named-model-c
 import type { DispatchLedgerStore } from '../../runtime/session/dispatch-ledger.ts'
 import { isAutoResumeMessage } from '../../contract/message-source.ts'
 import { admitCurrentStep } from '../../domain/session/current-step-admission.ts'
+import { hasExplicitGoalResume } from '../../domain/session/goal-resume.ts'
 import { admitAcpInput } from './session-reference-guard.ts'
 import { AcpAdmissionError } from '../../domain/session/current-step-admission.ts'
 import type { CurrentStepProof, SessionLike } from '../../domain/session/current-step-admission.ts'
@@ -1816,7 +1817,9 @@ export class AcpProfileAdapter extends LlmAdapter {
       const runtimeKey = `${sessionKey}:${generation.id}`
       const hasIm = messages.some(isImInput)
       const originalImKey = imInputKey(self.hostRoot, sessionKey, messages)
-      // A new native user input or a separately receipted IM delivery may restore the exact binding.
+      // A new native user input, separately receipted IM delivery, or a wake
+      // explicitly authorized by a goal resume after the interrupted step may
+      // restore the exact binding. Other automatic wakes keep the closed gate.
       let imProof: Awaited<ReturnType<typeof proveImContinuation>>
       const interruptedBeforeThisInput = async (
         state: AcpRecoveryState | undefined,
@@ -1841,7 +1844,17 @@ export class AcpProfileAdapter extends LlmAdapter {
               options.signal,
             )
             if (!imProof?.(state.imDisconnect)) return
-          } else if (!messages.some((message) => message.source.kind === 'user')) return
+          } else if (!messages.some((message) => message.source.kind === 'user')) {
+            const previous = await self.ledger.read(sessionKey, state.disconnectedDispatchKey)
+            if (
+              !hasExplicitGoalResume(
+                session?.snapshotEvents?.(),
+                previous?.provenance?.startSeq,
+                admissionProof.startSeq,
+              )
+            )
+              return
+          }
           return self.ledger.interruptedBefore(
             sessionKey,
             state.disconnectedDispatchKey,

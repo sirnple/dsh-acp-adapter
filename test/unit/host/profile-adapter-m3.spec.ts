@@ -24,6 +24,7 @@ import {
   AcpRestoreUnsupportedError,
 } from '../../../src/runtime/session/session-runtime.ts'
 import { AcpHostContinuity } from '../../../src/host/composition/host-continuity.ts'
+import type { SessionEventLike } from '../../../src/domain/session/session-facts.ts'
 
 const profile = (): AcpAgentConfig => ({ name: 'Test', command: 'agent', args: ['acp'], env: {} })
 const session = (message: UserMessage) => {
@@ -1295,7 +1296,7 @@ describe('M3a binding-first ACP provider', () => {
       const next = user('check the result')
       const later = user('continue after reconnect')
       const id = 'temporary-disconnect' as never
-      let events = session(first).events
+      let events: SessionEventLike[] = session(first).events
       const live = withSessionFacts({ id, header: { cwd: os.tmpdir() }, snapshotEvents: () => [...events] })
       const records = { starts: 0, prompts: 0, restores: 0 }
       const inputs: unknown[] = []
@@ -1461,14 +1462,14 @@ describe('M3a binding-first ACP provider', () => {
   })
 
   it.each(['live', 'reopened'] as const)(
-    'keeps the original send guard after a read-only manual reconnect and admits an independent input (%s)',
+    'keeps the original send guard after a read-only manual reconnect and admits goal-resume or independent input (%s)',
     async (mode) => {
       const fixture = sidecarAt()
       let sidecar = fixture.sidecar
       const id = 'manual-reconnect' as never
       const first = user('perform once')
       const next = user('check the result')
-      let events = session(first).events
+      let events: SessionEventLike[] = session(first).events
       const live = withSessionFacts({ id, header: { cwd: os.tmpdir() }, snapshotEvents: () => [...events] })
       const inputs: unknown[] = []
       const records = { starts: 0, restores: 0, prompts: 0 }
@@ -1532,20 +1533,42 @@ describe('M3a binding-first ACP provider', () => {
         })
         expect(inputs).toHaveLength(1)
         expect(await sidecar.readDispatch(id, keyOf(first))).toEqual(original)
+        const automatic = createUserMessage({
+          source: { kind: 'subagent-settled' } as never,
+          content: [{ type: 'text', text: 'Subagent finished.' }],
+        })
         events = [
           ...events,
-          { type: 'step/start', seq: 5, data: { turn: 3, step: 0 } },
-          { type: 'user/message', seq: 6, data: next },
+          {
+            type: 'goal/change',
+            seq: 5,
+            data: { kind: 'goal/change', version: 1, operation: 'resume', goal: { id: 'goal-test', revision: 2 } },
+          },
+          { type: 'step/start', seq: 6, data: { turn: 3, step: 1 } },
+          { type: 'user/message', seq: 7, data: automatic },
         ]
-        await drain(adapter.stream({ ...request(id, next), messages: [first, next] }))
+        await drain(adapter.stream(request(id, automatic)))
         expect(inputs).toHaveLength(2)
-        expect(inputs[1]).toContainEqual({ type: 'text', text: 'check the result' })
+        expect(inputs[1]).toContainEqual({ type: 'text', text: 'Subagent finished.' })
         expect(inputs[1]).not.toContainEqual({ type: 'text', text: 'perform once' })
+        expect(await sidecar.readRecoveryState(id)).toMatchObject({ kind: 'healthy' })
+        expect(await sidecar.readDispatch(id, keyOf(automatic))).toMatchObject({ state: 'settled' })
+        events = [
+          ...events,
+          { type: 'step/start', seq: 8, data: { turn: 4, step: 0 } },
+          { type: 'user/message', seq: 9, data: next },
+        ]
+        await drain(adapter.stream({ ...request(id, next), messages: [first, automatic, next] }))
+        expect(inputs).toHaveLength(3)
+        expect(inputs[2]).toContainEqual({ type: 'text', text: 'check the result' })
+        expect(inputs[2]).not.toContainEqual({ type: 'text', text: 'perform once' })
         expect(await sidecar.readRecoveryState(id)).toMatchObject({ kind: 'healthy' })
         await adapter.retryOriginal(id)
         expect(await sidecar.readDispatch(id, keyOf(next))).toMatchObject({ state: 'settled' })
-        await expect(drain(adapter.stream({ ...request(id, next), messages: [first, next] }))).rejects.toThrow()
-        expect(inputs).toHaveLength(2)
+        await expect(
+          drain(adapter.stream({ ...request(id, next), messages: [first, automatic, next] })),
+        ).rejects.toThrow()
+        expect(inputs).toHaveLength(3)
       } finally {
         await adapter.close()
         await sidecar.dispose()

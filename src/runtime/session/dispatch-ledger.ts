@@ -21,7 +21,7 @@ export class DispatchLedger {
     return this.store.begin({ ...record, state: 'dispatch-uncertain' }, interruptedDispatchKey)
   }
 
-  /** A new user turn can supersede a lost connection's guard, never its original input. */
+  /** A new user turn or explicitly resumed goal wake can supersede a lost connection's guard, never its original input. */
   async interruptedBefore(
     sessionId: string,
     key: string,
