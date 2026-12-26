@@ -11,6 +11,8 @@ import {
   sessionCompatibilityOptions,
   executableOverrideEnvFor,
   toolDiscoveryInstructions,
+  sameSwitchableAgent,
+  supportsAgentManagedModels,
 } from '../../../src/agents/compatibility.ts'
 
 describe('Agent compatibility boundaries', () => {
@@ -71,5 +73,19 @@ describe('Agent compatibility boundaries', () => {
     expect(instructions).toContain('dshteam_0123456789abcdef__<tool>')
     expect(instructions).toContain('never an unqualified tool name')
     expect(toolDiscoveryInstructions(undefined, 'dshteam_0123456789abcdef')).not.toContain('Grok')
+  })
+
+  it('allows named model changes only for an explicitly bound Grok runtime with a stable peer identity', () => {
+    const grok = { command: 'grok.exe', args: ['agent', 'stdio'], runtime: 'grok' as const }
+    expect(supportsAgentManagedModels(undefined, grok)).toBe(true)
+    expect(supportsAgentManagedModels('Grok Build', grok)).toBe(true)
+    expect(supportsAgentManagedModels('replacement', grok)).toBe(false)
+    expect(supportsAgentManagedModels('Grok Build', { command: 'grok.exe', args: [] })).toBe(false)
+    expect(supportsAgentManagedModels(undefined, { command: 'agy.exe', args: ['acp'], runtime: 'antigravity' })).toBe(
+      false,
+    )
+    expect(sameSwitchableAgent(undefined, undefined, grok)).toBe(true)
+    expect(sameSwitchableAgent(undefined, 'Grok Build', grok)).toBe(true)
+    expect(sameSwitchableAgent(undefined, 'OpenCode', grok)).toBe(false)
   })
 })

@@ -8,6 +8,7 @@ This log also covers release candidates. Check [GitHub Releases](https://github.
 
 ### 中文
 
+- Grok Build 1.0.116 的显式 `grok` runtime 现在支持在同一主 ACP 会话内切换具名模型。实测合成会话先以 `grok-4.7-build-fast` 收到首轮回复，再由 `session/set_config_option` 确认切换到 `grok-4.7`；同一 `sessionId` 的第二轮回复保留了首轮内容，响应的 `_meta.modelId` 分别为两个模型。只有显式绑定 Grok runtime 且身份一致的会话启用；其他 runtime、未声明 `loadSession` 或缺少模型选项时仍保留原模型或新建会话。
 - 在 sidecar 新增按 DSH 会话保存的期望配置，覆盖权限模式、模型、思考档位，以及 Agent 声明的布尔和其他下拉选项。用户确认或 DSH 收敛成功后写入；原生 `config_option_update` / `current_mode_update` 不覆盖这份期望值。
 - 每次启动、恢复或发送前，先重新应用该会话的期望配置，再按当前 DSH 模型请求收敛并核对。外部 Agent 自己保存的值发生冲突时以 DSH 为准；保存的值已不再受支持时，在任何提示发送前报错。
 - 旧的一次性待应用模式清理或 Host 重启后，已经确认的模式仍会恢复。同类新测试同时验证 SQLite 重开、原生值重置、模型切换后依赖选项的恢复顺序，以及缺失选项时失败关闭。
@@ -16,6 +17,7 @@ This log also covers release candidates. Check [GitHub Releases](https://github.
 
 ### English
 
+- Grok Build 1.0.116 with the explicit `grok` runtime can now switch named models in the same main ACP session. In a synthetic session, the first `grok-4.7-build-fast` response was followed by a confirmed `session/set_config_option` change to `grok-4.7`; the second response on the same `sessionId` recalled the first turn's content, and `_meta.modelId` reported the respective model for each turn. Only an explicitly bound Grok runtime with a matching peer identity qualifies; other runtimes, a missing `loadSession` capability, or absent model options still keep the previous model or require a new session.
 - Adds per-DSH-session desired configuration in the sidecar for permission modes, models, thinking levels, and Agent-advertised boolean or other select options. Values are recorded after user confirmation or successful DSH convergence; native `config_option_update` / `current_mode_update` notifications do not overwrite them.
 - Before each start, restore, or send, the adapter reapplies that session's desired configuration, then converges and checks the current DSH model request. DSH wins over values saved independently by the external Agent; a saved value that is no longer supported fails before any prompt is sent.
 - Confirmed modes survive cleanup of the old one-shot pending mode or a Host restart. New regressions cover SQLite reopen, reset native values, restoration order for options that depend on a model switch, and fail-closed handling of missing options.

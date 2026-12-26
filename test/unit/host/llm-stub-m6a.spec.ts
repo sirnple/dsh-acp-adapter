@@ -210,6 +210,34 @@ describe('ACP model display labels', () => {
     },
   )
 
+  it('allows Grok Build named model switching when its explicit runtime reports model controls and session loading', () => {
+    const configOptions: acp.SessionConfigOption[] = [
+      {
+        id: 'model',
+        name: 'Model',
+        type: 'select',
+        category: 'model',
+        currentValue: 'grok-4.7-build-fast',
+        options: [
+          { name: 'Grok 4.7', value: 'grok-4.7' },
+          { name: 'Grok 4.7 Fast', value: 'grok-4.7-build-fast' },
+        ],
+      },
+    ]
+    const grok = {
+      name: 'Grok Build',
+      command: 'grok.exe',
+      args: ['agent', 'stdio'],
+      env: {},
+      runtime: 'grok' as const,
+    }
+    const result = { configOptions, agentInfo: undefined, agentCapabilities: { loadSession: true } }
+    expect(supportsNamedModelSwitch(result, grok)).toBe(true)
+    expect(supportsNamedModelSwitch(result)).toBe(false)
+    expect(supportsNamedModelSwitch({ ...result, agentCapabilities: { loadSession: false } }, grok)).toBe(false)
+    expect(supportsNamedModelSwitch({ ...result, agentInfo: { name: 'replacement', version: '1' } }, grok)).toBe(false)
+  })
+
   it('escapes a real declared model that collides with the host-only current-configuration route', () => {
     const [entry] = probeModels('acp-test', [
       {

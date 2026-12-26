@@ -22,15 +22,15 @@ WorkBuddy Code CLI shares the CodeBuddy CLI entry. Tencent provides separate int
 
 ## Differences that affect your workflow
 
-| Agent        | What to check                                                                                                                                   |
-| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| Devin        | DSH provides tools via session `mcpServers`. Devin may save a long catalog to a temporary file and search it. Avoid installing a second bridge. |
-| Codex        | Forking an earlier turn requires a verifiable message position and history replay. Keep the original chat if verification fails.                |
-| Claude Agent | The adapter handles delegation and questions from live notifications. Third-party services may lack first-party subscription data.              |
-| CodeBuddy    | Reasoning options depend on the model. The adapter can reconnect to the original session after you stop a turn.                                 |
-| OpenCode     | Main sessions can switch models after identity and restore checks. Project tool grants use separate checks.                                     |
-| Antigravity  | Use local `agy acp`. The version and arguments for the independent Registry ACP server do not apply to this command.                            |
-| Grok Build   | Launched through Provider Hub's stdio proxy. Tool names carry the current random server prefix; direct allow rules are fixed at process launch. |
+| Agent        | What to check                                                                                                                                                                                                                                                                                                |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Devin        | DSH provides tools via session `mcpServers`. Devin may save a long catalog to a temporary file and search it. Avoid installing a second bridge.                                                                                                                                                              |
+| Codex        | Forking an earlier turn requires a verifiable message position and history replay. Keep the original chat if verification fails.                                                                                                                                                                             |
+| Claude Agent | The adapter handles delegation and questions from live notifications. Third-party services may lack first-party subscription data.                                                                                                                                                                           |
+| CodeBuddy    | Reasoning options depend on the model. The adapter can reconnect to the original session after you stop a turn.                                                                                                                                                                                              |
+| OpenCode     | Main sessions can switch models after identity and restore checks. Project tool grants use separate checks.                                                                                                                                                                                                  |
+| Antigravity  | Use local `agy acp`. The version and arguments for the independent Registry ACP server do not apply to this command.                                                                                                                                                                                         |
+| Grok Build   | Launched through Provider Hub's stdio proxy. Its explicit `grok` runtime can switch named models in the same main session after verifying the original session, peer identity, and confirmed model value. Tool names carry the current random server prefix; direct allow rules are fixed at process launch. |
 
 Other entries use standard protocol capabilities. The bundled catalog may show a different version from your installed CLI. Check the command, login and executable path on the machine running DSH.
 

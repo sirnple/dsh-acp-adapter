@@ -47,13 +47,20 @@ export function hasModelSpecificConfiguration(agentName: string | undefined): bo
   return isCodeBuddyPeer(agentName)
 }
 
-/** Named peers report their model on creation and restoration. Only verified launches qualify anonymously. */
+/**
+ * Peers that may change one of their named models on an existing ACP session.
+ * OpenCode and CodeBuddy report their identity on the handshake; an anonymous
+ * CodeBuddy launch qualifies only when the profile explicitly names that runtime.
+ * Grok Build 1.0.116 omits `agentInfo`, so its explicit `runtime: 'grok'` is
+ * the binding. When the peer does report a name, it must still identify Grok.
+ */
 function switchablePeer(
   agentName: string | undefined,
   profile?: Pick<AcpStubAgentConfig, 'command' | 'args' | 'runtime'>,
-): 'opencode' | 'codebuddy' | undefined {
+): 'opencode' | 'codebuddy' | 'grok' | undefined {
   if (isOpenCodePeer(agentName)) return 'opencode'
   if (agentName === undefined ? isAnonymousCodeBuddyLaunch(profile) : isCodeBuddyPeer(agentName)) return 'codebuddy'
+  if (profile?.runtime === 'grok' && (agentName === undefined || /^grok(?:\b|$)/i.test(agentName))) return 'grok'
   return undefined
 }
 
