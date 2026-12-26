@@ -500,6 +500,14 @@ export class AcpProfileAdapter extends LlmAdapter {
                 this.sidecar!.writeModeIntent(id as never, intent),
               clearModeIntent: (id: string, intent: import('../../persistence/sidecar.ts').AcpModeIntent) =>
                 this.sidecar!.clearModeIntent(id as never, intent),
+              readDesiredConfig: (id: string) =>
+                typeof this.sidecar!.readDesiredConfig === 'function'
+                  ? this.sidecar!.readDesiredConfig(id as never)
+                  : Promise.resolve(undefined),
+              updateDesiredConfig: (id: string, patch: import('../../persistence/sidecar.ts').AcpDesiredConfigPatch) =>
+                typeof this.sidecar!.updateDesiredConfig === 'function'
+                  ? this.sidecar!.updateDesiredConfig(id as never, patch)
+                  : Promise.resolve(undefined),
             },
           }),
       runtime: (id) => {
@@ -2323,6 +2331,12 @@ export class AcpProfileAdapter extends LlmAdapter {
                 sidecar: durableSidecar,
                 sessionId: sessionKey,
                 editedSource: editedHistorySource,
+                restoreDesired: async () => {
+                  await self.sessionControls.restoreDesiredConfig(sessionKey, runtime, {
+                    model: false,
+                    reasoning: false,
+                  })
+                },
                 locale: hostLocale(self.hostRoot),
                 verify: verifyHistoryTarget,
                 startSeq: proof.startSeq,
@@ -2772,6 +2786,17 @@ export class AcpProfileAdapter extends LlmAdapter {
         let verifyFirstOptions: (() => void) | undefined
         let verifyMemberMode: (() => void) | undefined
         try {
+          try {
+            // DSH owns these saved values. Re-assert them after every start/resume
+            // (and before every later prompt), regardless of what the vendor kept.
+            await self.sessionControls.restoreDesiredConfig(sessionKey, runtime, {
+              model: selection.kind === 'declared-model',
+              reasoning: selection.kind === 'declared-model' || options.reasoningEffort !== undefined,
+            })
+          } catch (error: unknown) {
+            retainHealthyRuntimeAfterNotDispatched = true
+            throw error
+          }
           if (!managedRoute) {
             const bound = self.runtimeBindings.get(runtime)
             if (verifiedNamed) {
@@ -2812,6 +2837,9 @@ export class AcpProfileAdapter extends LlmAdapter {
               )
                 needsModelConfirmation = false
             }
+            // Convergence already confirmed these values with the Agent. They
+            // now become DSH's durable desired model/reasoning configuration.
+            await self.sessionControls.rememberAppliedModelControls(sessionKey, runtime)
             if (selection.kind === 'declared-model' && 'configOptions' in runtime) {
               const sessionId = runtime.acpSessionId
               verifyDispatchModel = () => {
@@ -2848,6 +2876,7 @@ export class AcpProfileAdapter extends LlmAdapter {
               apply: (target) => convergeConfig(runtime, { ...options, model: acpDeclaredModelRoute(target) }),
               changed: () => self.controlsChanged?.(sessionKey),
             })
+            await self.sessionControls.rememberAppliedModelControls(sessionKey, runtime)
             verifyDispatchModel = managedDispatch.verify
           }
           if (pendingFirstOptions) {
@@ -2861,6 +2890,7 @@ export class AcpProfileAdapter extends LlmAdapter {
               throw preselectionUnavailable()
             const verify = await confirmFirstTurnOptions(runtime, pendingFirstOptions, generation.id, options.signal)
             const confirmedBinding = bindingForModeRestore
+            await self.sessionControls.persistConfirmedFirstTurnOptions(sessionKey, pendingFirstOptions.choices)
             verifyFirstOptions = () => {
               try {
                 if (

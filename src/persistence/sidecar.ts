@@ -96,6 +96,13 @@ import {
   toOptionsSnapshotRecord,
   type AcpOptionsSnapshotRecord,
 } from './options-snapshot.ts'
+import {
+  desiredConfigFromJson,
+  mergeDesiredConfig,
+  type AcpDesiredConfig,
+  type AcpDesiredConfigPatch,
+} from './desired-config.ts'
+export type { AcpDesiredConfig, AcpDesiredConfigPatch, AcpDesiredConfigValue } from './desired-config.ts'
 import type { DispatchRecord as AcpDispatchRecord } from '../contract/dispatch.ts'
 import { ACP_CONFIG_IDENTIFIER_MAX } from '../contract/config-options.ts'
 import { isAcpModelRouteWithinBounds } from '../contract/model-selection.ts'
@@ -402,6 +409,10 @@ export interface AcpSidecar {
   readModeIntent(sessionId: SessionId): Promise<AcpModeIntent | undefined>
   writeModeIntent(sessionId: SessionId, intent: AcpModeIntent): Promise<void>
   clearModeIntent(sessionId: SessionId, intent: AcpModeIntent): Promise<void>
+  /** DSH-authoritative controls for this Session, replayed after every Agent start/resume. */
+  readDesiredConfig(sessionId: SessionId): Promise<AcpDesiredConfig | undefined>
+  /** Merge confirmed controls atomically; a different profile replaces the prior profile's values. */
+  updateDesiredConfig(sessionId: SessionId, patch: AcpDesiredConfigPatch): Promise<AcpDesiredConfig>
   /** Persist an unapplied model intent for a teammate binding. */
   readMemberModelSelection(sessionId: SessionId): Promise<AcpMemberModelSelection | undefined>
   clearMemberModelSelection(sessionId: SessionId, selection: AcpMemberModelSelection): Promise<void>
@@ -2306,6 +2317,42 @@ class SidecarStore implements AcpSidecar {
     this.openIfExists()
       ?.prepare('DELETE FROM mode_intents WHERE dsh_session_id = ? AND binding_key = ? AND mode_id = ?')
       .run(sessionId, intent.bindingKey, intent.modeId)
+  }
+
+  async readDesiredConfig(sessionId: SessionId): Promise<AcpDesiredConfig | undefined> {
+    assertSafeSessionId(sessionId)
+    const row = this.openIfExists()
+      ?.prepare('SELECT payload FROM desired_configs WHERE dsh_session_id = ?')
+      .get(sessionId) as { payload: string } | undefined
+    if (row === undefined) return undefined
+    try {
+      return desiredConfigFromJson(JSON.parse(row.payload))
+    } catch (error) {
+      this.warn(`dsh-acp sidecar: ignored malformed desired configuration (${errorMessage(error)})`)
+      return undefined
+    }
+  }
+
+  async updateDesiredConfig(sessionId: SessionId, patch: AcpDesiredConfigPatch): Promise<AcpDesiredConfig> {
+    assertSafeSessionId(sessionId)
+    return this.transaction(() => {
+      const db = this.ensureDb()
+      const row = db.prepare('SELECT payload FROM desired_configs WHERE dsh_session_id = ?').get(sessionId) as
+        { payload: string } | undefined
+      let current: AcpDesiredConfig | undefined
+      if (row !== undefined) {
+        try {
+          current = desiredConfigFromJson(JSON.parse(row.payload))
+        } catch {
+          current = undefined
+        }
+      }
+      const next = mergeDesiredConfig(current, patch)
+      db.prepare(
+        'INSERT INTO desired_configs (dsh_session_id, profile_id, revision, payload) VALUES (?, ?, ?, ?) ON CONFLICT(dsh_session_id) DO UPDATE SET profile_id=excluded.profile_id, revision=excluded.revision, payload=excluded.payload',
+      ).run(sessionId, next.profileId, next.revision, JSON.stringify(next))
+      return next
+    })
   }
 
   async readMemberModelSelection(sessionId: SessionId): Promise<AcpMemberModelSelection | undefined> {

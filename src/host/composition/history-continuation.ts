@@ -144,6 +144,7 @@ export async function startHistoryContinuation({
   sidecar,
   sessionId,
   editedSource,
+  restoreDesired,
   locale,
   verify,
   startSeq,
@@ -155,6 +156,7 @@ export async function startHistoryContinuation({
   sidecar: AcpSidecar
   sessionId: string
   editedSource: boolean
+  restoreDesired?: () => Promise<void>
   locale: string | undefined
   verify: () => void
   startSeq: number
@@ -186,6 +188,10 @@ export async function startHistoryContinuation({
     (source.agent.name !== undefined && source.agent.name !== runtime.agentInfo?.name)
   )
     throw unavailable('The replacement Agent identity could not be confirmed.', '无法确认新 Agent 会话属于原接收方。')
+  // A replacement starts from vendor defaults or native saved state. Apply
+  // DSH's desired controls first; compatibility below checks the resulting
+  // authoritative state rather than whatever the new process happened to keep.
+  await restoreDesired?.()
   const snapshot = await sidecar.readOptionSnapshot(sessionId as never)
   if (
     !compatibleHistoryControls(runtime, snapshot) ||

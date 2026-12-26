@@ -84,6 +84,12 @@ CREATE TABLE IF NOT EXISTS mode_intents (
   binding_key TEXT NOT NULL,
   mode_id TEXT NOT NULL
 ) STRICT;
+CREATE TABLE IF NOT EXISTS desired_configs (
+  dsh_session_id TEXT PRIMARY KEY,
+  profile_id TEXT NOT NULL,
+  revision INTEGER NOT NULL CHECK (revision >= 1),
+  payload TEXT NOT NULL
+) STRICT;
 CREATE TABLE IF NOT EXISTS option_snapshots (
   dsh_session_id TEXT PRIMARY KEY,
   time INTEGER NOT NULL,

@@ -2413,11 +2413,26 @@ describe('durable Team member modes', () => {
         } else {
           await run
           expect(calls).toEqual(
-            outcome === 'confirmed'
+            outcome === 'confirmed' || outcome === 'rebound'
               ? ['restore:agent-session-1', 'mode:plan', 'prompt:plan']
               : ['restore:agent-session-1', 'prompt:code'],
           )
           expect(await sidecar.readModeIntent('member-mode' as never)).toBeUndefined()
+          if (outcome === 'confirmed' || outcome === 'rebound') {
+            // The transient pending row is gone. A later Host restart and a
+            // reset vendor process must still receive DSH's durable value.
+            await adapter.close()
+            adapter = create()
+            calls.length = 0
+            message = user('after both sides forgot')
+            events = [
+              ...events,
+              { type: 'step/start', seq: 5, data: { turn: 3, step: 0 } },
+              { type: 'user/message', seq: 6, data: message },
+            ]
+            await drain(adapter.stream(request('member-mode', message)))
+            expect(calls).toEqual(['restore:agent-session-1', 'mode:plan', 'prompt:plan'])
+          }
         }
       } finally {
         await adapter.close()

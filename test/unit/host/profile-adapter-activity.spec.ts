@@ -616,7 +616,7 @@ describe('provider activity bridge', () => {
               { id: 'default', name: 'Default' },
               { id: 'review', name: 'Review' },
             ]
-            mode = 'review' // A newer vendor update must supersede the remembered user choice.
+            mode = 'review' // A vendor-side change must not supersede DSH's durable user choice.
           }
           if (scenario === 'user-stop') {
             stoppedPromptStarted.resolve()
@@ -679,7 +679,10 @@ describe('provider activity bridge', () => {
         { type: 'user/message', seq: 6, data: messages[2]! },
       ]
       availableModes =
-        scenario === 'restore-retry' || scenario === 'new-choice' || scenario === 'user-stop'
+        scenario === 'vendor-update' ||
+        scenario === 'restore-retry' ||
+        scenario === 'new-choice' ||
+        scenario === 'user-stop'
           ? [
               { id: 'default', name: 'Default' },
               { id: 'plan', name: 'Plan' },
@@ -700,7 +703,8 @@ describe('provider activity bridge', () => {
           'prompt:2:plan',
           'retire',
           'load',
-          'prompt:3:default',
+          ...(modeKind === 'legacy' ? ['legacy:plan'] : ['config:plan']),
+          'prompt:3:plan',
         ])
       } else if (scenario === 'unsupported') {
         await expect(drain(adapter.stream(requestFor(messages[2]!)))).rejects.toMatchObject({

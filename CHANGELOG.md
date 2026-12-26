@@ -4,6 +4,20 @@
 
 This log also covers release candidates. Check [GitHub Releases](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases) for published installation commands, dates and package checksums.
 
+## 未发布 / Unreleased
+
+### 中文
+
+- 在 sidecar 新增按 DSH 会话保存的期望配置，覆盖权限模式、模型、思考档位，以及 Agent 声明的布尔和其他下拉选项。用户确认或 DSH 收敛成功后写入；原生 `config_option_update` / `current_mode_update` 不覆盖这份期望值。
+- 每次启动、恢复或发送前，先重新应用该会话的期望配置，再按当前 DSH 模型请求收敛并核对。外部 Agent 自己保存的值发生冲突时以 DSH 为准；保存的值已不再受支持时，在任何提示发送前报错。
+- 旧的一次性待应用模式清理或 Host 重启后，已经确认的模式仍会恢复。同类新测试同时验证 SQLite 重开、原生值重置、模型切换后依赖选项的恢复顺序，以及缺失选项时失败关闭。
+
+### English
+
+- Adds per-DSH-session desired configuration in the sidecar for permission modes, models, thinking levels, and Agent-advertised boolean or other select options. Values are recorded after user confirmation or successful DSH convergence; native `config_option_update` / `current_mode_update` notifications do not overwrite them.
+- Before each start, restore, or send, the adapter reapplies that session's desired configuration, then converges and checks the current DSH model request. DSH wins over values saved independently by the external Agent; a saved value that is no longer supported fails before any prompt is sent.
+- Confirmed modes survive cleanup of the old one-shot pending mode or a Host restart. New regressions cover SQLite reopen, reset native values, restoration order for options that depend on a model switch, and fail-closed handling of missing options.
+
 ## 0.3.0-rc.5.2-sirnple.5
 
 ### 中文

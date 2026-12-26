@@ -17,6 +17,8 @@ DSH handles input, conversations and Host tools. The external Agent manages its 
 
 Choosing a model explicitly in a main chat can update the DSH global default and affect blank chats that inherit it. Changing a member’s model affects only that member.
 
+Agent session settings confirmed in DSH (mode, model, thinking level, and boolean or other select options advertised by the Agent) are stored per DSH session in the local sidecar. The adapter reapplies them on every start, restore, and send. When the external Agent saved a different value, DSH's value wins. If a saved value is no longer supported, the send fails before dispatch instead of continuing with a different value.
+
 **Default reasoning effort** · After checking the connection, open **Manage → Edit → Default reasoning effort**. Choose an effort for this Agent, then add model-specific choices as needed. For example, choose Medium for the Agent and Low for one model. **Reset defaults** clears both when you save.
 
 An explicit choice in the conversation takes priority. When switching to a named model, DSH tries its saved effort, then the Agent preference, then the value reported by the Agent. It skips unsupported levels. Models without a separate effort control are unaffected.

@@ -10,7 +10,13 @@ import { memberModeError } from './delegated-member-mode.ts'
 import { teamModeChoices } from '../../contract/session-modes.ts'
 import { acpConfigOptionKind, isAcpModelOrReasoningOption } from '../../contract/config-options.ts'
 import { modeIntentBindingKey } from '../../persistence/sidecar.ts'
-import type { AcpBindingData, AcpBindingLookup, AcpModeIntent, AcpRecoveryState } from '../../persistence/sidecar.ts'
+import type {
+  AcpBindingData,
+  AcpBindingLookup,
+  AcpDesiredConfigPatch,
+  AcpModeIntent,
+  AcpRecoveryState,
+} from '../../persistence/sidecar.ts'
 import type { AcpOptionsSnapshotRecord } from '../../persistence/options-snapshot.ts'
 import type { AcpRuntimeContextUsage, AcpSessionRuntime } from '../../runtime/session/session-runtime.ts'
 import { confirmsAgentOption, preselectionUnavailable } from './first-turn-options.ts'
@@ -35,6 +41,15 @@ interface SessionControlStorage {
   readModeIntent(sessionId: string): Promise<AcpModeIntent | undefined>
   writeModeIntent(sessionId: string, intent: AcpModeIntent): Promise<void>
   clearModeIntent(sessionId: string, intent: AcpModeIntent): Promise<void>
+  readDesiredConfig?(sessionId: string): Promise<
+    | {
+        readonly profileId: string
+        readonly values: readonly { readonly id: string; readonly value: string | boolean }[]
+        readonly legacyModeId?: string
+      }
+    | undefined
+  >
+  updateDesiredConfig?(sessionId: string, patch: AcpDesiredConfigPatch): Promise<unknown>
 }
 
 interface SessionControlAccess<Runtime extends SessionControlRuntime> {
@@ -217,8 +232,10 @@ export class SessionControls<Runtime extends SessionControlRuntime> {
           code: 'ACP_SESSION_OPTIONS_READ_ONLY',
         })
       const intent = { bindingKey: modeIntentBindingKey(binding.binding), modeId }
-      // Save before contacting the Agent: a disconnected write remains visible and is retried before the next prompt.
+      // Save the durable desired value and the pending UI choice before contacting the Agent.
+      // A disconnected write remains visible and is replayed before every later prompt.
       signal?.throwIfAborted()
+      await this.persistDesiredRequest(sessionId, currentChoice.write)
       await this.access.storage!.writeModeIntent(sessionId, intent)
       try {
         if (current.freshness === 'live' && currentRuntime && !currentRuntime.isBusy) {
@@ -261,6 +278,12 @@ export class SessionControls<Runtime extends SessionControlRuntime> {
     }
     this.assertRuntimeOwner(sessionId, runtime)
     await this.access.persistSnapshot(sessionId, runtime)
+    await this.persistDesiredRequest(
+      sessionId,
+      choice.write.kind === 'mode'
+        ? { kind: 'mode', id: choice.write.id }
+        : { kind: 'config', id: choice.write.id, value: choice.write.value },
+    )
     this.rememberConfirmedUserMode(
       sessionId,
       runtime,
@@ -425,6 +448,7 @@ export class SessionControls<Runtime extends SessionControlRuntime> {
           message: 'The Agent did not confirm the selected setting',
           code: 'ACP_CONFIG_SYNC_FAILED',
         })
+      await this.persistDesiredRequest(sessionId, request)
       if (selectionBeforeWrite !== undefined) {
         const bindingAfter = await this.readBindingForUserMode(sessionId)
         if (
@@ -453,6 +477,98 @@ export class SessionControls<Runtime extends SessionControlRuntime> {
       const mode = this.modeSelectionForRequest(runtime, choice)
       if (mode) this.rememberConfirmedUserMode(sessionId, runtime, mode, binding)
     }
+  }
+
+  /** Save confirmed first-turn choices; the synchronous verify closure only carries live identity. */
+  async persistConfirmedFirstTurnOptions(
+    sessionId: string,
+    choices: readonly AgentSessionOptionWrite[],
+  ): Promise<void> {
+    for (const choice of choices) await this.persistDesiredRequest(sessionId, choice)
+  }
+
+  /**
+   * DSH's model picker owns model and reasoning values. Record only the values
+   * actually confirmed after convergence, never a mid-turn Agent notification.
+   */
+  async rememberAppliedModelControls(sessionId: string, runtime: Runtime): Promise<void> {
+    const values = (runtime.configOptions ?? [])
+      .filter((option) => isAcpModelOrReasoningOption(option))
+      .map((option) => ({ id: option.id, value: option.currentValue }))
+    if (values.length === 0) return
+    await this.access.storage?.updateDesiredConfig?.(sessionId, { profileId: this.profileId, values })
+  }
+
+  /**
+   * Re-assert DSH-saved controls on the exact live ACP session before dispatch.
+   * A setting the current DSH model request will overwrite is skipped here and
+   * recorded again after convergence. Missing support fails closed.
+   */
+  async restoreDesiredConfig(
+    sessionId: string,
+    runtime: Runtime,
+    skip: { readonly model: boolean; readonly reasoning: boolean },
+  ): Promise<boolean> {
+    const desired = await this.access.storage?.readDesiredConfig?.(sessionId)
+    if (desired === undefined || desired.profileId !== this.profileId) return false
+    const entries = [...desired.values].sort((left, right) => {
+      const kindOrder = (id: string) => {
+        const option = runtime.configOptions?.find((candidate) => candidate.id === id)
+        const kind = option === undefined ? undefined : acpConfigOptionKind(option)
+        return kind === 'model' ? 0 : kind === 'reasoning' ? 1 : kind === 'mode' ? 3 : 2
+      }
+      return kindOrder(left.id) - kindOrder(right.id)
+    })
+    for (const entry of entries) {
+      const option = runtime.configOptions?.find((candidate) => candidate.id === entry.id)
+      const kind = option === undefined ? undefined : acpConfigOptionKind(option)
+      if ((kind === 'model' && skip.model) || (kind === 'reasoning' && skip.reasoning)) continue
+      const modeFailure =
+        kind === 'mode' ? () => memberModeError(this.access.locale?.(), 'restoreUnsupported') : undefined
+      const unavailable = () =>
+        modeFailure?.() ??
+        LlmError.fromFailure({
+          message: `The saved Agent setting "${entry.id}" is unavailable. Choose a supported setting before continuing; no prompt was sent.`,
+          code: 'ACP_CONFIG_SYNC_FAILED',
+        })
+      if (option === undefined) throw unavailable()
+      const shapeAdmits =
+        option?.type === 'boolean'
+          ? typeof entry.value === 'boolean'
+          : option?.type === 'select' &&
+            typeof entry.value === 'string' &&
+            (option.currentValue === entry.value || acpSelectValues(option).has(entry.value))
+      if (!shapeAdmits) throw unavailable()
+      if (option.currentValue === entry.value) continue
+      if (runtime.setConfigOption === undefined) throw unavailable()
+      await runtime.setConfigOption(entry.id, entry.value)
+      const confirmed = runtime.configOptions?.find((candidate) => candidate.id === entry.id)
+      if (confirmed?.currentValue !== entry.value) throw unavailable()
+    }
+    const legacyModeId = desired.legacyModeId
+    if (legacyModeId !== undefined) {
+      const currentMode = runtime.currentModeId ?? runtime.modes?.currentModeId
+      if (currentMode !== legacyModeId) {
+        if (!runtime.modes?.availableModes.some((mode) => mode.id === legacyModeId))
+          throw memberModeError(this.access.locale?.(), 'restoreUnsupported')
+        if (runtime.setMode === undefined) throw memberModeError(this.access.locale?.(), 'controlUnavailable')
+        await runtime.setMode(legacyModeId)
+        if ((runtime.currentModeId ?? runtime.modes?.currentModeId) !== legacyModeId)
+          throw memberModeError(this.access.locale?.(), 'settingUnconfirmed')
+      }
+    }
+    return true
+  }
+
+  private async persistDesiredRequest(sessionId: string, request: AgentSessionOptionWrite): Promise<void> {
+    const patch = this.desiredPatchForRequest(request)
+    if (patch !== undefined) await this.access.storage?.updateDesiredConfig?.(sessionId, patch)
+  }
+
+  private desiredPatchForRequest(request: AgentSessionOptionWrite): AcpDesiredConfigPatch | undefined {
+    if (request.kind === 'mode') return { profileId: this.profileId, legacyModeId: request.id }
+    if (typeof request.value !== 'string' && typeof request.value !== 'boolean') return undefined
+    return { profileId: this.profileId, values: [{ id: request.id, value: request.value }] }
   }
 
   private modeSelectionForRequest(runtime: Runtime, request: AgentSessionOptionWrite): UserModeChoice | undefined {
@@ -503,9 +619,9 @@ export class SessionControls<Runtime extends SessionControlRuntime> {
       selection.owner !== this.access.owner(runtime)
     )
       return
-    // A vendor may change modes while handling the turn. Preserve only the
-    // last mode the user explicitly selected; never overwrite a newer Agent
-    // mode update with that older choice after the cancelled session reloads.
+    // The durable desired row owns the user's choice across restarts. This
+    // transient identity is only for same-owner recovery; discard it when the
+    // vendor changed modes so restoreDesiredConfig re-applies the durable value.
     if (!this.confirmedModeSelection(runtime, selection)) {
       this.confirmedModes.delete(sessionId)
       return
