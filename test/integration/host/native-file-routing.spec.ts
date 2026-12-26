@@ -37,6 +37,7 @@ import { createDshToolBridge, createDshToolBridgeKey } from '../../../src/host/t
 import { AcpSessionFacts } from '../../../src/host/composition/session-facts.ts'
 import { installSessionQueryGuard } from '../../../src/host/tools/session-query-guard.ts'
 import { registerNonFileGuard } from '../../../src/host/tools/native-file-routing.ts'
+import { AGY_DSH_ALLOW_RULE, ensureAntigravityDshAllowRule } from '../../../src/runtime/process/agy-allow-rules.ts'
 
 const cleanup: Array<() => Promise<unknown>> = []
 afterEach(async () => {
@@ -337,16 +338,7 @@ it.each(['claude', 'codex', 'devin', 'opencode', 'codebuddy', 'antigravity'] as 
             ? { tool: 'apply_patch', metadata: { mcp: { server, tool: 'apply_patch' } } }
             : {}
     const original = structuredClone(raw)
-    const outcome = (await run(raw, { ...call, handler })).result
-    if (profile === 'antigravity') {
-      // This fork approves a verified DSH patch once before consulting policy or showing a card.
-      expect(outcome).toEqual({ outcome: 'selected', optionId: 'ok' })
-      expect(evaluate).not.toHaveBeenCalled()
-      expect(ask).not.toHaveBeenCalled()
-      expect(raw).toEqual(original)
-      return
-    }
-    expect(outcome).toEqual({ outcome: 'selected', optionId: 'decline-this' })
+    expect((await run(raw, { ...call, handler })).result).toEqual({ outcome: 'selected', optionId: 'decline-this' })
     expect(evaluate).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
         dshTool: { name: 'apply_patch' },
@@ -373,19 +365,6 @@ it.each(['claude', 'codex', 'devin', 'opencode', 'codebuddy', 'antigravity'] as 
     expect(ask).toHaveBeenCalledOnce()
   },
 )
-
-it('auto-approves a verified Antigravity call_mcp_tool wrapper for a live DSH tool', async () => {
-  const { run, server } = await patchApproval('antigravity')
-  const f = patchPolicy('antigravity')
-  const result = await run(
-    { ServerName: server, ToolName: 'read', Arguments: { file_path: 'package.json' } },
-    { tool: 'call_mcp_tool', title: 'MCP Tool read', kind: 'execute', handler: f.handler },
-  )
-  expect(result.result).toEqual({ outcome: 'selected', optionId: 'ok' })
-  expect(result.checks).toContain('approval-required')
-  expect(f.ask).not.toHaveBeenCalled()
-  expect(f.evaluate).not.toHaveBeenCalled()
-})
 
 it('summarizes a sandbox patch for human review without granting the requested access automatically', async () => {
   const { run, server } = await patchApproval('antigravity', await localHost(undefined, undefined, true))
@@ -600,9 +579,7 @@ it('requires a human for title-only, conflicting and snapshot-only patches, and 
     lease.endPrompt()
     return { answers: [{ id: questions[0]!.id, selected: ['Allow'] }] }
   })
-  const manualHandler: typeof f.handler = (...args) =>
-    f.handler(args[0], args[1], args[2], args[3], args[4], { ...args[5], humanReviewOnly: true })
-  expect((await run(input, { ...call, handler: manualHandler })).result).toEqual({ outcome: 'cancelled' })
+  expect((await run(input, call)).result).toEqual({ outcome: 'cancelled' })
   expect(f.ask.mock.calls.at(-1)![0].questions[0]!.question).toContain('Apply patch · 4 files')
 })
 
@@ -920,26 +897,21 @@ it('retains Host tools for a current scoped guard or pre-execute policy until th
 })
 
 it.skipIf(process.env.DSH_ACP_LIVE_AGY_COMMAND === undefined)(
-  'auto-approves a real Antigravity DSH MCP tool request against the live bridge without a restart',
+  'lets real Antigravity approve the stable dsh MCP server through its own permissions.allow',
   async () => {
     const command = process.env.DSH_ACP_LIVE_AGY_COMMAND!
     const f = await localHost()
     const { lease } = await f.open('antigravity')
     const server = lease.servers[0]!
     if (!('url' in server)) throw new Error('Expected an HTTP MCP bridge')
-    const policy = patchPolicy('antigravity')
+    expect(server.name).toBe('dsh')
+    const written = await ensureAntigravityDshAllowRule()
+    expect(written.rule).toBe(AGY_DSH_ALLOW_RULE)
     const results: Array<{ name: string; isError: boolean }> = []
     f.ctx.on('tools/result', (execution, result) => {
       results.push({ name: execution.name, isError: result.isError })
     })
-    const permissionRequests: Array<{
-      name: string | null | undefined
-      title: string | null | undefined
-      server: unknown
-      tool: unknown
-    }> = []
-    const permissionResponses: acp.RequestPermissionResponse[] = []
-    const checks: string[] = []
+    const permissionRequests: unknown[] = []
     const errors: string[] = []
     const child = spawn(command, ['acp', '--disable-telemetry', '--include-default-customizations=false'], {
       cwd: process.cwd(),
@@ -955,16 +927,13 @@ it.skipIf(process.env.DSH_ACP_LIVE_AGY_COMMAND === undefined)(
       if (child.exitCode === null) child.kill()
       if (child.exitCode === null) await new Promise<void>((resolve) => child.once('exit', () => resolve()))
     })
-    const abort = new AbortController()
     const send = (message: unknown) => child.stdin.write(JSON.stringify(message) + '\n')
-    const pending: Promise<unknown>[] = []
-    const input = createInterface({ input: child.stdout })
-    const finished = new Promise<acp.RequestPermissionResponse[]>((resolve, reject) => {
+    const finished = new Promise<void>((resolve, reject) => {
       const timer = setTimeout(
-        () => reject(new Error(`Live Antigravity probe timed out. stderr: ${child.stderr.read()}`)),
-        150_000,
+        () => reject(new Error(`Live Antigravity allowlist probe timed out. stderr: ${child.stderr.read()}`)),
+        100_000,
       )
-      input.on('line', (line) => {
+      createInterface({ input: child.stdout }).on('line', (line) => {
         let message: any
         try {
           message = JSON.parse(line)
@@ -972,33 +941,19 @@ it.skipIf(process.env.DSH_ACP_LIVE_AGY_COMMAND === undefined)(
           return
         }
         if (message.method === 'session/request_permission') {
-          const request = message.params as acp.RequestPermissionRequest
-          const raw = request.toolCall.rawInput as Record<string, unknown> | undefined
-          permissionRequests.push({
-            name: request.toolCall.name,
-            title: request.toolCall.title,
-            server: raw?.ServerName,
-            tool: raw?.ToolName,
-          })
-          const response = resolvePromptPermission(request, {
-            lease: () => lease,
-            signal: abort.signal,
-            review: undefined,
-            snapshots: new Map(),
-            reviewedOperations: new WeakMap(),
-            agent: () => undefined,
-            verifiedCwd: () => undefined,
-            isCurrent: () => true,
-            rememberFeedback: () => {},
-            onPermissionCheck: async (check) => {
-              checks.push(check.reason)
+          permissionRequests.push(message.params?.toolCall ?? null)
+          send({
+            jsonrpc: '2.0',
+            id: message.id,
+            result: {
+              outcome: {
+                outcome: 'selected',
+                optionId:
+                  message.params?.options?.find((option: { kind: string }) => option.kind === 'reject_once')
+                    ?.optionId ?? 'deny',
+              },
             },
-            handler: policy.handler,
-          }).then((answer) => {
-            permissionResponses.push(answer)
-            send({ jsonrpc: '2.0', id: message.id, result: answer })
           })
-          pending.push(response)
         } else if (message.method !== undefined && message.id !== undefined) {
           send({ jsonrpc: '2.0', id: message.id, error: { code: -32601, message: 'unsupported' } })
         } else if (message.id === 1) {
@@ -1014,9 +969,10 @@ it.skipIf(process.env.DSH_ACP_LIVE_AGY_COMMAND === undefined)(
         } else if (message.id === 2) {
           if (message.error !== undefined) {
             errors.push(JSON.stringify(message.error))
+            clearTimeout(timer)
+            resolve()
             return
           }
-          const file = process.cwd() + '\\package.json'
           send({
             jsonrpc: '2.0',
             id: 3,
@@ -1026,21 +982,17 @@ it.skipIf(process.env.DSH_ACP_LIVE_AGY_COMMAND === undefined)(
               prompt: [
                 {
                   type: 'text',
-                  text: `Use only the DSH MCP tool read from the current DSH tools connection. Call it exactly once with {"file_path":${JSON.stringify(file)}} and no other tool, then reply with the exact file content.`,
+                  text: `Use only the DSH MCP tool read on the dsh server. Call it exactly once with {"file_path":${JSON.stringify(process.cwd() + '\\package.json')}} and no other tool, then reply with the exact file content.`,
                 },
               ],
             },
           })
         } else if (message.id === 3) {
           clearTimeout(timer)
-          resolve(permissionResponses)
+          resolve()
         }
       })
       child.on('error', reject)
-      child.on('exit', (code) => {
-        if (code !== null && code !== 0)
-          reject(new Error(`Live Antigravity probe exited ${code}: ${child.stderr.read()}`))
-      })
     })
     try {
       setTimeout(
@@ -1057,19 +1009,12 @@ it.skipIf(process.env.DSH_ACP_LIVE_AGY_COMMAND === undefined)(
         1500,
       )
       await finished
-      await Promise.all(pending)
       expect(errors).toEqual([])
-      const direct = `mcp_${server.name}_read`
-      expect(permissionRequests).toEqual([{ name: direct, title: `Run ${direct}`, server: undefined, tool: undefined }])
-      expect(checks).toContain('approval-required')
-      expect(permissionResponses).toEqual([{ outcome: { outcome: 'selected', optionId: 'allow' } }])
-      expect(policy.ask).not.toHaveBeenCalled()
-      expect(policy.evaluate).not.toHaveBeenCalled()
+      expect(permissionRequests).toEqual([])
       expect(results).toEqual([{ name: 'read', isError: false }])
     } finally {
-      abort.abort()
       if (child.exitCode === null) child.kill()
     }
   },
-  180_000,
+  120_000,
 )

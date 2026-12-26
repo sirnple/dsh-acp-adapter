@@ -46,6 +46,7 @@ it('revokes a title-only manual target without granting identity or cancelling i
   cleanups.push(() => lease.close())
   lease.beginPrompt(new AbortController().signal)
   const server = lease.servers[0]!
+  expect(server.name).toBe('dsh')
   const request: acp.RequestPermissionRequest = {
     sessionId: 'acp',
     toolCall: { toolCallId: 'title-only', title: `${server.name}_target` },

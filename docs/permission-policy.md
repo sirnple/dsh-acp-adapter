@@ -2,7 +2,7 @@
 
 [English](permission-policy.en.md) · [团队](#团队范围与后台运行) · [会话交接](#会话工具) · [项目授权](#opencode-项目工具授权) · [AI 审批](#ai-审批) · [组织策略](policy-plugins.md)
 
-**想让每次请求都由人确认？** 关闭插件的 AI 审批，检查 Agent 本身的询问规则和 DSH 的审批设置。Agent 自行决定何时发出请求。若它直接执行自带工具，DSH 收不到这次审批。Antigravity 经核实的 DSH MCP 工具由适配器单次自动放行，关闭 AI 审批不会恢复这些工具的人工确认；见下文 Antigravity 小节。
+**想让每次请求都由人确认？** 关闭插件的 AI 审批，检查 Agent 本身的询问规则和 DSH 的审批设置。Agent 自行决定何时发出请求。若它直接执行自带工具，DSH 收不到这次审批。
 
 遇到同名或空白选项，先核对旁边标注的范围。持续允许可能影响后续操作。等待期间操作有变或已结束时，旧请求会取消，请以新请求为准。
 
@@ -69,7 +69,7 @@ DSH 默认使用 `ask`。`never` 会直接拒绝需要原生审批的请求。`d
 
 命令和 MCP 工具分别授权。即使 CLI 保存了 Global Allow 或 Project 规则，ACP 在新会话或重连时仍可能询问。插件不提供按项目记住命令的选项。若需人工确认，请保留 Agent 的询问规则。
 
-Antigravity 无法按连接动态写入 MCP 工具的永久免审批规则：它的 `permissions.allow` 需要精确服务器名，而本适配器的 MCP 服务器名每次连接都随机生成。因此，对经当前连接工具目录核实、确实由 DSH 工具桥接的 Antigravity 请求（包括 `call_mcp_tool` 包装形式和直接的 `mcp_<server>_<tool>` 名称），适配器会在 Antigravity 提供唯一 `allow_once` 选项时自动选择它；该答复只对本次调用有效，不更改 Antigravity 的设置文件，也不放行其自带工具。DSH 的参数校验、沙箱、执行守卫和撤销检查仍然生效。工具身份不唯一、Antigravity 没有唯一单次允许选项或需要人工复核补丁时，请求仍按原审批路径处理。若需逐次人工确认 DSH 工具，请关闭这些工具的桥接，而不是仅依赖 Antigravity 的模式。
+本 fork 将 Antigravity 连接的 DSH MCP 服务器名固定为 `dsh`。配套 Provider Hub 在启动配置中设置 `DSH_ACP_ANTIGRAVITY_ALLOW_DSH_TOOLS=1` 后，适配器会在启动 Antigravity 前把 `mcp(dsh/*)` 写入它自己的全局 `settings.json` 的 `permissions.allow`。适配器不代替 Antigravity 回答 `session/request_permission`，也不放行其自带工具。Antigravity 仍按自身优先级执行 `deny > ask > allow`；已有的 `deny`、`ask` 或其他设置不会被删除，重复启动不会重复添加规则。受管账号的设置路径由 `ANTIGRAVITY_GEMINI_DIR` 指定，系统账号使用 `~/.gemini/antigravity-cli/settings.json`。DSH 的参数校验、沙箱和执行守卫仍独立生效。
 
 ## CodeBuddy 的人工规则
 
@@ -102,7 +102,7 @@ CodeBuddy 的 `auto` 模式可能直接写入，即使配置了 `permissions.ask
 macOS 和 Linux 上的本地 Devin、OpenCode 会话可以提交以下请求。要让 Claude Agent 也提交请求，请先选定审查模型，再开启「同时审查 Claude Agent 的请求」。Windows 和 SSH 保留原有审批方式。把一个 Agent 选作审查来源，不会改变它自身的工具权限。
 
 - **Claude Agent**。仅接受直装 `claude-agent-acp` 0.117.1 和 0.119.2 的部分文件读取和前台 Bash 命令。工具更新、操作参数和单次选项必须一致。显式 Ask、写入、网页抓取、子任务和无法核对的请求留给人工。切换审查模型后需重新开启。手写配置时在 `reviewSelection` 中设置 `includeClaude: true`。
-- **Codex、CodeBuddy、Antigravity**。部分工具无法区分普通审批和用户指定必须确认的请求。插件不把这些工具交给 AI 审查，仍按原会话的审批规则处理。Antigravity 的 DSH MCP 工具若经当前连接核实且只提供唯一 `allow_once`，按上文自动单次放行，不送 AI 审查；Antigravity 自带工具仍按原会话规则。
+- **Codex、CodeBuddy、Antigravity**。部分工具无法区分普通审批和用户指定必须确认的请求。插件不代答，仍按原会话的审批规则处理。
 - 选择 Claude Agent 或 Codex 作为审查来源时，修改本地 `settings.json` 或 `config.toml` 后，请重新检查并选择模型。模型或服务在审批中变更时，本次审批回到人工处理。
 
 ### Devin

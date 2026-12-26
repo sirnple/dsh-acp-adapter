@@ -4,6 +4,20 @@
 
 This log also covers release candidates. Check [GitHub Releases](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases) for published installation commands, dates and package checksums.
 
+## 0.3.0-rc.5.2-sirnple.3
+
+### 中文
+
+- 撤回 `sirnple.1` 和 `sirnple.2` 中由适配器自动回答 DSH 工具授权的实现。DSH 工具是否免审批仍由 Antigravity 自己的权限清单决定，适配器不再代替它允许 ACP 请求。
+- Antigravity 连接的 DSH MCP 服务器名固定为 `dsh`，不再使用每个连接随机的 `dshteam_<nonce>`。启动集成设置 `DSH_ACP_ANTIGRAVITY_ALLOW_DSH_TOOLS=1` 时，适配器在启动 Antigravity 前把 `mcp(dsh/*)` 写入其全局 `settings.json` 的 `permissions.allow`，保留其他字段和已有规则；重复启动不会重复添加。Antigravity 仍自行执行 `deny > ask > allow`，其自带工具不受这条 MCP 规则影响。
+- Provider Hub 的 Google AI Plan 投影自动设置该开关。受管账号按 `ANTIGRAVITY_GEMINI_DIR` 定位其独立设置文件，系统账号使用默认的 `~/.gemini/antigravity-cli/settings.json`。本版本只适用于该 fork 与配套 Provider Hub。
+
+### English
+
+- Withdraws the `sirnple.1` and `sirnple.2` implementations that answered DSH tool approval requests inside the adapter. Antigravity's own permission list decides whether a DSH tool needs approval; the adapter no longer allows ACP requests on its behalf.
+- Fixes the DSH MCP server name for Antigravity connections to `dsh` instead of a fresh `dshteam_<nonce>` per connection. When the launch integration sets `DSH_ACP_ANTIGRAVITY_ALLOW_DSH_TOOLS=1`, the adapter writes `mcp(dsh/*)` into the global `settings.json` `permissions.allow` before starting Antigravity, preserving other fields and existing rules. Repeated launches do not duplicate the rule. Antigravity still applies `deny > ask > allow` itself, and its built-in tools are unaffected by this MCP rule.
+- The Provider Hub Google AI Plan projection sets the opt-in automatically. Managed accounts resolve their private settings file through `ANTIGRAVITY_GEMINI_DIR`; the system account uses the default `~/.gemini/antigravity-cli/settings.json`. This release targets this fork and its matching Provider Hub.
+
 ## 0.3.0-rc.5.2-sirnple.2
 
 ### 中文

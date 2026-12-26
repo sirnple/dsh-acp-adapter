@@ -141,8 +141,7 @@ export function bridgeToolIdentity(
         call._meta?.['cognition.ai/toolName'] != null ||
         source === 'codex-input' ||
         source === 'codebuddy-deferred-input' ||
-        source === 'antigravity-meta' ||
-        source === 'antigravity-input',
+        source === 'antigravity-meta',
       titleMatchesCurrentTool: titleName !== undefined && definitions.has(titleName),
     }
     // This lease owns only its advertised DSH tools. A native Agent tool has

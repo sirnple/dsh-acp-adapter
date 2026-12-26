@@ -2,7 +2,7 @@
 
 [中文](permission-policy.md) · [Teams](#team-scoped-rules-and-background-runs) · [Handoffs](#session-tools) · [Project grants](#opencode-project-tool-permissions) · [AI approval](#ai-approval) · [Organization policies](policy-plugins.en.md)
 
-**Need a person to answer every request?** Turn off AI approval in the adapter and check the Agent’s own ask rules and DSH approval settings. The Agent decides when to ask. A built-in tool that runs directly sends no approval request to DSH. Verified DSH MCP tools in Antigravity are automatically allowed once by the adapter, so turning off AI approval does not restore human confirmation for them; see the Antigravity section below.
+**Need a person to answer every request?** Turn off AI approval in the adapter and check the Agent’s own ask rules and DSH approval settings. The Agent decides when to ask. A built-in tool that runs directly sends no approval request to DSH.
 
 Check the scope beside blank or duplicate options. A standing grant can affect future calls. A pending request is cancelled if the operation changes or finishes. Verify any new request before answering.
 
@@ -69,7 +69,7 @@ DSH stores grants in the Agent profile. OpenCode reads them through process-priv
 
 Shell commands and MCP tools have separate grants. ACP may still prompt on a new or reconnected session after a CLI Global Allow or Project rule. The adapter has no option to remember a command for a project. Keep the Agent’s ask rules when a person must confirm.
 
-Antigravity cannot receive a permanent MCP-tool allow rule bound to this connection: `permissions.allow` requires an exact server name, while the adapter generates a fresh MCP server name for every connection. For a verified Antigravity request against this connection’s live tool directory as a DSH bridge tool (including the `call_mcp_tool` wrapper and direct `mcp_<server>_<tool>` names), the adapter therefore selects the unique `allow_once` option when Antigravity offers it. That answer applies only to the current call, does not change Antigravity’s settings files and does not approve its built-in tools. DSH argument validation, sandboxing, execution guards and revocation checks still apply. Ambiguous tool identity, no unique single-use allow option, or a patch requiring human review keep the normal approval path. To confirm every DSH tool call manually, stop exposing those tools through the bridge instead of relying only on Antigravity’s mode.
+This fork fixes the DSH MCP server name for Antigravity connections to `dsh`. When the matching Provider Hub sets `DSH_ACP_ANTIGRAVITY_ALLOW_DSH_TOOLS=1` in the launch configuration, the adapter writes `mcp(dsh/*)` into Antigravity’s own global `settings.json` under `permissions.allow` before starting the CLI. The adapter does not answer `session/request_permission` on Antigravity’s behalf and does not approve its built-in tools. Antigravity still applies its `deny > ask > allow` precedence; existing `deny`, `ask` or other settings stay intact, and repeated launches do not duplicate the rule. Managed accounts locate their settings through `ANTIGRAVITY_GEMINI_DIR`; the system account uses `~/.gemini/antigravity-cli/settings.json`. DSH argument validation, sandboxing and execution guards remain independent.
 
 ## Human confirmation in CodeBuddy
 
@@ -102,7 +102,7 @@ Configure a text model in DSH or add a local Agent and select **Re-check**. Only
 Eligible local Devin and OpenCode sessions on macOS and Linux can request a review. To include Claude Agent, first select a review model, then turn on **Also review Claude Agent requests**. Windows and SSH keep their usual approval paths. Selecting an Agent as a reviewer leaves its own tool permissions unchanged.
 
 - **Claude Agent**. Direct installations of `claude-agent-acp` 0.117.1 and 0.119.2 qualify for some file reads and foreground Bash commands. Tool updates, arguments and one-time choices must agree. Explicit Ask rules, writes, web fetches, subtasks and ambiguous requests stay manual. Enable this again after switching review models. For file configuration, set `includeClaude: true` inside `reviewSelection`.
-- **Codex, CodeBuddy and Antigravity**. Some ordinary requests are indistinguishable from explicit confirmation rules. The adapter does not send these tools to AI review and keeps existing session policies. A DSH MCP tool in Antigravity that is verified against the current connection and has a unique `allow_once` option is automatically allowed once as described above and is not sent to AI review. Antigravity’s built-in tools keep their session rules.
+- **Codex, CodeBuddy and Antigravity**. Some ordinary requests are indistinguishable from explicit confirmation rules. Existing session policies handle these requests.
 - When using Claude Agent or Codex as the reviewer, re-check and reselect the model after changing its local `settings.json` or `config.toml`. Changes to the model or service during a review return the request to manual handling.
 
 ### Devin

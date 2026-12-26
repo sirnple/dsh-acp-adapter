@@ -244,10 +244,7 @@ async function decidePermission(
     ambiguous ? undefined : verifiedToolName,
     humanOnly
       ? { humanReviewOnly: true, ...(!ambiguous && patch?.targets && { patchTargets: patch.targets }) }
-      : {
-          ...(verifiedToolName !== undefined && { autoAllowDshTool: true }),
-          ...(patch?.targets && { patchTargets: patch.targets }),
-        },
+      : patch?.targets && { patchTargets: patch.targets },
   )
   // Recheck after the race, even when the answer resolved in the same microtask as cancellation.
   const response = await raceAbort(pending, approvalSignal, cancelled)

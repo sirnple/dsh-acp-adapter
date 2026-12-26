@@ -32,6 +32,7 @@ import { AcpHostSettlementError } from '../../runtime/session/mcp-lease.ts'
 import type { AcpMcpLease } from '../../runtime/session/mcp-lease.ts'
 import { bridgeToolIdentity } from './bridge-tool-identity.ts'
 import { withDshTeamPermissionPresentation } from '../../domain/policy/permissions.ts'
+import { AGY_DSH_MCP_SERVER } from '../../runtime/process/agy-allow-rules.ts'
 import {
   isAntigravityInteractionCall,
   antigravityCompatibility,
@@ -615,7 +616,9 @@ export async function createDshToolBridge(
     return retained === undefined
   }
   const nonce = randomBytes(8).toString('hex')
-  const serverName = wireProfile === 'devin' ? 'dsh' : `dshteam_${nonce}`
+  // Antigravity allow rules require an exact MCP server name. Keep its DSH
+  // bridge name stable so the fork can write `mcp(dsh/*)` to its allowlist.
+  const serverName = wireProfile === 'devin' || wireProfile === 'antigravity' ? AGY_DSH_MCP_SERVER : `dshteam_${nonce}`
   const fileDiffReceipts = new FileDiffReceipts(serverName)
   const path = `/${randomBytes(32).toString('hex')}`
   // The connection owns caller identity. Keep native tool names intact so

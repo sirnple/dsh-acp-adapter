@@ -69,37 +69,13 @@ function matchesToolInput(input: unknown, serverName: string, tool: string): boo
   )
 }
 
-/**
- * Antigravity 1.6.x wraps an MCP call as `call_mcp_tool` and puts the server
- * and tool names in `rawInput`; permission requests carry no mcp metadata.
- * Accept only the complete observed envelope. Anything else stays ambiguous
- * and follows the normal approval path.
- */
-export function antigravityWrapperTool(call: ToolCallUpdate, serverName: string): string | undefined {
-  if (call.name !== 'call_mcp_tool') return undefined
-  const input = plainToolRecord(call.rawInput)
-  if (input === undefined) return undefined
-  const keys = Object.keys(input)
-  const tool = input.ToolName
-  if (
-    input.ServerName !== serverName ||
-    typeof tool !== 'string' ||
-    tool.length === 0 ||
-    call.title !== `MCP Tool ${tool}` ||
-    !keys.includes('Arguments') ||
-    keys.some((key) => key !== 'Arguments' && key !== 'ServerName' && key !== 'ToolName')
-  )
-    return undefined
-  return tool
-}
-
 /** A direct call needs the exact name and Run title, or an independently valid MCP envelope. */
 export function antigravityToolIdentity(
   call: ToolCallUpdate,
   serverName: string,
 ): {
   tool?: string
-  source?: 'antigravity-meta' | 'antigravity-input' | 'name'
+  source?: 'antigravity-meta' | 'name'
 } {
   if (isAntigravityInteractionCall(call)) return {}
   const metadata = plainToolRecord(call._meta)
@@ -117,10 +93,6 @@ export function antigravityToolIdentity(
       matchesToolInput(call.rawInput, serverName, direct)
     )
       return { tool: direct, source: 'name' }
-    if (metadata === undefined) {
-      const wrapped = antigravityWrapperTool(call, serverName)
-      if (wrapped !== undefined) return { tool: wrapped, source: 'antigravity-input' }
-    }
     return {
       ...(call.name == null ? {} : { source: 'name' }),
       ...(hasMetadataIdentity ? { source: 'antigravity-meta' } : {}),
