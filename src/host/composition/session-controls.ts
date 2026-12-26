@@ -13,6 +13,7 @@ import { modeIntentBindingKey } from '../../persistence/sidecar.ts'
 import type {
   AcpBindingData,
   AcpBindingLookup,
+  AcpDesiredConfig,
   AcpDesiredConfigPatch,
   AcpModeIntent,
   AcpRecoveryState,
@@ -41,15 +42,8 @@ interface SessionControlStorage {
   readModeIntent(sessionId: string): Promise<AcpModeIntent | undefined>
   writeModeIntent(sessionId: string, intent: AcpModeIntent): Promise<void>
   clearModeIntent(sessionId: string, intent: AcpModeIntent): Promise<void>
-  readDesiredConfig?(sessionId: string): Promise<
-    | {
-        readonly profileId: string
-        readonly values: readonly { readonly id: string; readonly value: string | boolean }[]
-        readonly legacyModeId?: string
-      }
-    | undefined
-  >
-  updateDesiredConfig?(sessionId: string, patch: AcpDesiredConfigPatch): Promise<unknown>
+  readDesiredConfig?(sessionId: string): Promise<AcpDesiredConfig | undefined> | undefined
+  updateDesiredConfig?(sessionId: string, patch: AcpDesiredConfigPatch): Promise<unknown> | undefined
 }
 
 interface SessionControlAccess<Runtime extends SessionControlRuntime> {
@@ -73,6 +67,12 @@ function sameOptionWrite(left: AgentSessionOptionWrite, right: AgentSessionOptio
     left.id === right.id &&
     (left.kind !== 'config' || (right.kind === 'config' && left.value === right.value))
   )
+}
+
+function desiredConfigOrder(kind: ReturnType<typeof acpConfigOptionKind>): number {
+  if (kind === 'model') return 0
+  if (kind === 'reasoning') return 1
+  return kind === 'mode' ? 3 : 2
 }
 
 interface UserModeChoice {
@@ -232,8 +232,7 @@ export class SessionControls<Runtime extends SessionControlRuntime> {
           code: 'ACP_SESSION_OPTIONS_READ_ONLY',
         })
       const intent = { bindingKey: modeIntentBindingKey(binding.binding), modeId }
-      // Save the durable desired value and the pending UI choice before contacting the Agent.
-      // A disconnected write remains visible and is replayed before every later prompt.
+      // Persist both the durable value and pending UI choice before contacting the Agent.
       signal?.throwIfAborted()
       await this.persistDesiredRequest(sessionId, currentChoice.write)
       await this.access.storage!.writeModeIntent(sessionId, intent)
@@ -511,14 +510,11 @@ export class SessionControls<Runtime extends SessionControlRuntime> {
   ): Promise<boolean> {
     const desired = await this.access.storage?.readDesiredConfig?.(sessionId)
     if (desired === undefined || desired.profileId !== this.profileId) return false
-    const entries = [...desired.values].sort((left, right) => {
-      const kindOrder = (id: string) => {
-        const option = runtime.configOptions?.find((candidate) => candidate.id === id)
-        const kind = option === undefined ? undefined : acpConfigOptionKind(option)
-        return kind === 'model' ? 0 : kind === 'reasoning' ? 1 : kind === 'mode' ? 3 : 2
-      }
-      return kindOrder(left.id) - kindOrder(right.id)
-    })
+    const order = (entry: AcpDesiredConfig['values'][number]) => {
+      const option = runtime.configOptions?.find((candidate) => candidate.id === entry.id)
+      return desiredConfigOrder(option === undefined ? undefined : acpConfigOptionKind(option))
+    }
+    const entries = [...desired.values].sort((left, right) => order(left) - order(right))
     for (const entry of entries) {
       const option = runtime.configOptions?.find((candidate) => candidate.id === entry.id)
       const kind = option === undefined ? undefined : acpConfigOptionKind(option)
@@ -533,9 +529,9 @@ export class SessionControls<Runtime extends SessionControlRuntime> {
         })
       if (option === undefined) throw unavailable()
       const shapeAdmits =
-        option?.type === 'boolean'
+        option.type === 'boolean'
           ? typeof entry.value === 'boolean'
-          : option?.type === 'select' &&
+          : option.type === 'select' &&
             typeof entry.value === 'string' &&
             (option.currentValue === entry.value || acpSelectValues(option).has(entry.value))
       if (!shapeAdmits) throw unavailable()
@@ -561,14 +557,11 @@ export class SessionControls<Runtime extends SessionControlRuntime> {
   }
 
   private async persistDesiredRequest(sessionId: string, request: AgentSessionOptionWrite): Promise<void> {
-    const patch = this.desiredPatchForRequest(request)
-    if (patch !== undefined) await this.access.storage?.updateDesiredConfig?.(sessionId, patch)
-  }
-
-  private desiredPatchForRequest(request: AgentSessionOptionWrite): AcpDesiredConfigPatch | undefined {
-    if (request.kind === 'mode') return { profileId: this.profileId, legacyModeId: request.id }
-    if (typeof request.value !== 'string' && typeof request.value !== 'boolean') return undefined
-    return { profileId: this.profileId, values: [{ id: request.id, value: request.value }] }
+    const patch: AcpDesiredConfigPatch =
+      request.kind === 'mode'
+        ? { profileId: this.profileId, legacyModeId: request.id }
+        : { profileId: this.profileId, values: [{ id: request.id, value: request.value }] }
+    await this.access.storage?.updateDesiredConfig?.(sessionId, patch)
   }
 
   private modeSelectionForRequest(runtime: Runtime, request: AgentSessionOptionWrite): UserModeChoice | undefined {

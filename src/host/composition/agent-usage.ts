@@ -56,8 +56,8 @@ export function projectAntigravityTokenUsage(usage: unknown): TokenUsage | undef
  *   reasoning 380, total 18777 = (18396 - 1536) + 1536 + 381;
  * - prompt 2: input 18806, output 28, cacheRead 18304, cacheWrite 0,
  *   reasoning 27, total 18834 = (18806 - 18304) + 18304 + 28.
- * Raw inputTokens includes both cache buckets, so subtract them before
- * exposing DSH's disjoint inputTokens. outputTokens includes reasoningTokens.
+ * Measured inputTokens includes cachedReadTokens; both cacheCreationTokens
+ * readings were zero. outputTokens includes reasoningTokens.
  */
 export function projectGrokTokenUsage(meta: unknown): TokenUsage | undefined {
   if (!record(meta)) return undefined

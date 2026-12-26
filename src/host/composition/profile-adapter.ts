@@ -502,14 +502,9 @@ export class AcpProfileAdapter extends LlmAdapter {
                 this.sidecar!.writeModeIntent(id as never, intent),
               clearModeIntent: (id: string, intent: import('../../persistence/sidecar.ts').AcpModeIntent) =>
                 this.sidecar!.clearModeIntent(id as never, intent),
-              readDesiredConfig: (id: string) =>
-                typeof this.sidecar!.readDesiredConfig === 'function'
-                  ? this.sidecar!.readDesiredConfig(id as never)
-                  : Promise.resolve(undefined),
+              readDesiredConfig: (id: string) => this.sidecar!.readDesiredConfig?.(id as never),
               updateDesiredConfig: (id: string, patch: import('../../persistence/sidecar.ts').AcpDesiredConfigPatch) =>
-                typeof this.sidecar!.updateDesiredConfig === 'function'
-                  ? this.sidecar!.updateDesiredConfig(id as never, patch)
-                  : Promise.resolve(undefined),
+                this.sidecar!.updateDesiredConfig?.(id as never, patch),
             },
           }),
       runtime: (id) => {
@@ -2790,8 +2785,7 @@ export class AcpProfileAdapter extends LlmAdapter {
         let verifyMemberMode: (() => void) | undefined
         try {
           try {
-            // DSH owns these saved values. Re-assert them after every start/resume
-            // (and before every later prompt), regardless of what the vendor kept.
+            // Native persistence is advisory; DSH's saved values win on every dispatch.
             await self.sessionControls.restoreDesiredConfig(sessionKey, runtime, {
               model: selection.kind === 'declared-model',
               reasoning: selection.kind === 'declared-model' || options.reasoningEffort !== undefined,
@@ -2840,8 +2834,7 @@ export class AcpProfileAdapter extends LlmAdapter {
               )
                 needsModelConfirmation = false
             }
-            // Convergence already confirmed these values with the Agent. They
-            // now become DSH's durable desired model/reasoning configuration.
+            // Record only the model/reasoning values just confirmed by convergence.
             await self.sessionControls.rememberAppliedModelControls(sessionKey, runtime)
             if (selection.kind === 'declared-model' && 'configOptions' in runtime) {
               const sessionId = runtime.acpSessionId
@@ -3867,9 +3860,7 @@ export class AcpProfileAdapter extends LlmAdapter {
                 await cancelledRuntimeRetirement
               })
             }
-            // ACP leaves cache inclusion and vendor metadata unspecified.
-            // Interpret only each supported provider's measured per-prompt
-            // shape; unknown or inconsistent counts keep native accounting absent.
+            // Only the measured provider formats have a token-accounting contract.
             const usage = projectAcpTokenUsage(profileKind, response)
             if (usage !== undefined) pushChunk({ type: 'usage', usage })
             const cancelledModel =
@@ -5146,9 +5137,8 @@ export class AcpProfileAdapter extends LlmAdapter {
             `acp-${this.profileId}`,
             runtime.contextUsage?.size ?? runtime.modelContextWindow,
           )
-          void this.persistRuntimeSnapshot(sessionId, runtime)
         }
-        if (kind === 'config_option_update' || kind === 'current_mode_update')
+        if (kind === 'config_option_update' || kind === 'current_mode_update' || kind === 'usage_update')
           void this.persistRuntimeSnapshot(sessionId, runtime)
         recordCodeBuddyReview?.(runtime.agentInfo?.name, notification)
       },

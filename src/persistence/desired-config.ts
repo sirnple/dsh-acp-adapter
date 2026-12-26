@@ -1,5 +1,5 @@
 /** Durable DSH-owned session controls. Native Agent state is never authoritative for these values. */
-const DESIRED_CONFIG_IDENTIFIER_MAX = 512 as const
+const DESIRED_CONFIG_IDENTIFIER_MAX = 512
 
 export interface AcpDesiredConfigValue {
   readonly id: string
@@ -21,7 +21,7 @@ export interface AcpDesiredConfigPatch {
   readonly legacyModeId?: string
 }
 
-export const ACP_DESIRED_CONFIG_VALUE_LIMIT = 128 as const
+export const ACP_DESIRED_CONFIG_VALUE_LIMIT = 128
 
 function identifier(value: unknown): value is string {
   return (
@@ -39,14 +39,20 @@ function configurationString(value: unknown): value is string {
   )
 }
 
+function desiredValue(value: unknown): value is string | boolean {
+  return typeof value === 'boolean' || configurationString(value)
+}
+
+function record(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
 /** Keep protocol identifiers exact; never coerce values or normalize casing. */
 export function normalizeDesiredConfigPatch(patch: AcpDesiredConfigPatch): AcpDesiredConfigPatch {
   if (!identifier(patch.profileId)) throw new TypeError('Invalid desired ACP profile identifier')
   const values = new Map<string, AcpDesiredConfigValue>()
   for (const entry of patch.values ?? []) {
-    if (!identifier(entry.id) || (typeof entry.value !== 'string' && typeof entry.value !== 'boolean'))
-      throw new TypeError('Invalid desired ACP configuration value')
-    if (typeof entry.value === 'string' && !configurationString(entry.value))
+    if (!identifier(entry.id) || !desiredValue(entry.value))
       throw new TypeError('Invalid desired ACP configuration value')
     values.set(entry.id, { id: entry.id, value: entry.value })
   }
@@ -81,32 +87,28 @@ export function mergeDesiredConfig(
 }
 
 export function desiredConfigFromJson(raw: unknown): AcpDesiredConfig | undefined {
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined
-  const value = raw as Record<string, unknown>
-  if (!identifier(value['profileId']) || !Number.isSafeInteger(value['revision']) || (value['revision'] as number) < 1)
+  if (!record(raw)) return undefined
+  const profileId = raw['profileId']
+  const revision = raw['revision']
+  if (!identifier(profileId) || typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 1)
     return undefined
-  const rawValues = value['values']
+  const rawValues = raw['values']
   if (!Array.isArray(rawValues) || rawValues.length > ACP_DESIRED_CONFIG_VALUE_LIMIT) return undefined
   const ids = new Set<string>()
   const values: AcpDesiredConfigValue[] = []
   for (const candidate of rawValues) {
-    if (typeof candidate !== 'object' || candidate === null || Array.isArray(candidate)) return undefined
-    const entry = candidate as Record<string, unknown>
-    if (
-      !identifier(entry['id']) ||
-      ids.has(entry['id']) ||
-      (typeof entry['value'] !== 'string' && typeof entry['value'] !== 'boolean') ||
-      (typeof entry['value'] === 'string' && !configurationString(entry['value']))
-    )
-      return undefined
-    ids.add(entry['id'])
-    values.push({ id: entry['id'], value: entry['value'] as string | boolean })
+    if (!record(candidate)) return undefined
+    const id = candidate['id']
+    const entryValue = candidate['value']
+    if (!identifier(id) || ids.has(id) || !desiredValue(entryValue)) return undefined
+    ids.add(id)
+    values.push({ id, value: entryValue })
   }
-  const legacyModeId = value['legacyModeId']
+  const legacyModeId = raw['legacyModeId']
   if (legacyModeId !== undefined && !identifier(legacyModeId)) return undefined
   return {
-    profileId: value['profileId'],
-    revision: value['revision'] as number,
+    profileId,
+    revision,
     values,
     ...(legacyModeId === undefined ? {} : { legacyModeId }),
   }

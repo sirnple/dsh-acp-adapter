@@ -399,7 +399,7 @@ export class AcpSessionRuntime {
   private currentMode: string | undefined
   private modeSnapshot: acp.SessionModeState | undefined
   private usageSnapshot: AcpRuntimeContextUsage | undefined
-  private readonly nativeModelContexts = new Map<string, number>()
+  private nativeModelContexts: ReadonlyMap<string, number> = new Map()
   private nativeCurrentModelId: string | undefined
   // Receipts are transport-local, including when resume returns the same ACP id.
   private modelProjection: { key: string; confirmed: boolean } | undefined
@@ -513,7 +513,7 @@ export class AcpSessionRuntime {
   get contextUsage(): AcpRuntimeContextUsage | undefined {
     return this.usageSnapshot
   }
-  /** Capacity advertised by the vendor for the current native model, when present. */
+  /** Vendor-advertised capacity for the selected native model. */
   get modelContextWindow(): number | undefined {
     const selected = acpSelectOption(this.configSnapshot, 'model')?.currentValue ?? this.nativeCurrentModelId
     return selected === undefined ? undefined : this.nativeModelContexts.get(selected)
@@ -854,7 +854,7 @@ export class AcpSessionRuntime {
       this.configSnapshot = undefined
       this.modeSnapshot = undefined
       this.currentMode = undefined
-      this.nativeModelContexts.clear()
+      this.nativeModelContexts = new Map()
       this.nativeCurrentModelId = undefined
     }
     try {
@@ -1457,7 +1457,7 @@ export class AcpSessionRuntime {
         this.currentMode = undefined
         this.modeSnapshot = undefined
         this.usageSnapshot = undefined
-        this.nativeModelContexts.clear()
+        this.nativeModelContexts = new Map()
         this.nativeCurrentModelId = undefined
       }
     }
@@ -1857,11 +1857,8 @@ export class AcpSessionRuntime {
     }
     if (snapshot.models !== undefined) {
       const metadata = readNativeModelContexts(snapshot.models)
-      this.nativeModelContexts.clear()
+      this.nativeModelContexts = metadata?.windows ?? new Map()
       this.nativeCurrentModelId = metadata?.currentModelId
-      if (metadata !== undefined) {
-        for (const [id, window] of metadata.windows) this.nativeModelContexts.set(id, window)
-      }
     }
   }
 

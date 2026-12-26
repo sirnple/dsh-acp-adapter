@@ -1,8 +1,4 @@
-/**
- * Read Grok ACP's optional model metadata attached to session/new and
- * session/resume responses. `models` is outside the published ACP response
- * type, so every field is validated before its values reach DSH model info.
- */
+/** Grok ACP's optional `models` metadata on session/new and session/resume. */
 export interface AcpNativeModelContexts {
   readonly currentModelId?: string
   readonly windows: ReadonlyMap<string, number>
@@ -30,9 +26,8 @@ export function readNativeModelContexts(value: unknown): AcpNativeModelContexts 
       windows.set(id, total)
     }
   }
-  return current === undefined && windows.size === 0
-    ? undefined
-    : { ...(current === undefined ? {} : { currentModelId: current }), windows }
+  if (current === undefined && windows.size === 0) return undefined
+  return { ...(current === undefined ? {} : { currentModelId: current }), windows }
 }
 
 function modelId(value: unknown): string | undefined {

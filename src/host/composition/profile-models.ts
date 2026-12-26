@@ -120,7 +120,7 @@ export function createNativeProfileProbe(
 export class ProfileModelCatalog {
   private probeGeneration: ProfileGeneration | undefined
   private readonly discoveryListeners = new Set<() => void>()
-  /** Capacity most recently asserted by native model metadata or usage_update.size. */
+  /** Latest capacity reported by native model metadata or usage_update.size. */
   private readonly observedContextWindows = new Map<string, number>()
   constructor(
     private readonly profileId: string,
@@ -151,10 +151,7 @@ export class ProfileModelCatalog {
     return models
   }
 
-  /**
-   * Keep model context metadata aligned with the active native model. Sources
-   * are vendor model metadata on new/resume or a live usage_update.size.
-   */
+  /** Update context capacity from vendor model metadata or usage_update.size. */
   observeContextWindow(provider: string, size: number | undefined): void {
     if (size === undefined || !Number.isSafeInteger(size) || size <= 0) return
     if (this.observedContextWindows.get(provider) === size) return
@@ -270,11 +267,8 @@ export class ProfileModelCatalog {
   private contextWindowFor(provider: string, config: AcpStubAgentConfig): number | undefined {
     const observed = this.observedContextWindows.get(provider)
     if (observed !== undefined) return observed
-    // Provide the measured capacity before the first request/context is
-    // recorded, while runtime metadata can replace it for a different model.
-    // Antigravity 1.6.4 reports size=1048576 on every usage_update (including
-    // the first cold prompt). Grok 1.0.116 reports totalContextTokens=256000
-    // for every model in session/new and session/resume.
+    // Fallbacks cover request/context emitted before the first runtime report;
+    // observed metadata or usage_update.size overrides them.
     const runtime = effectiveRuntimeOf(this.profileId, config)
     if (runtime === 'antigravity') return 1_048_576
     if (runtime === 'grok') return 256_000
