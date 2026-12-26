@@ -12,6 +12,7 @@ This log also covers release candidates. Check [GitHub Releases](https://github.
 - 每次启动、恢复或发送前，先重新应用该会话的期望配置，再按当前 DSH 模型请求收敛并核对。外部 Agent 自己保存的值发生冲突时以 DSH 为准；保存的值已不再受支持时，在任何提示发送前报错。
 - 旧的一次性待应用模式清理或 Host 重启后，已经确认的模式仍会恢复。同类新测试同时验证 SQLite 重开、原生值重置、模型切换后依赖选项的恢复顺序，以及缺失选项时失败关闭。
 - 用量统计不再只覆盖 Antigravity：Grok Build 的每次 `session/prompt` 从 `result._meta.usage` 读取原生用量，将实测包含在 `inputTokens` 中的缓存读取扣除后输出 DSH 的 disjoint token 桶，保留已含在输出中的 reasoning，并让 DSH 生成 TPS。两轮实测缓存写入为 0；未来非零时仅按上报合计可确定的口径扣除，无法确定则不发布用量。Grok 的 `session/new`、`session/resume` 模型上下文元数据接入 DSH 上下文占用；首个 `request/context` 使用 256000 的实测默认值，确认模型切换后按模型更新。配置持久化仍对全部 ACP runtime 通用。
+- 修复原会话启动参数已更新、且上次提示结果未确认时，手动重连原会话被恢复校验拒绝的问题。用户明确选择重连时，可在验证原 Agent 会话后迁移到新启动配置，保留未确认派发记录且不重发旧提示；随后发送的新输入仍按原调度守卫区分。
 
 ### English
 
@@ -19,6 +20,7 @@ This log also covers release candidates. Check [GitHub Releases](https://github.
 - Before each start, restore, or send, the adapter reapplies that session's desired configuration, then converges and checks the current DSH model request. DSH wins over values saved independently by the external Agent; a saved value that is no longer supported fails before any prompt is sent.
 - Confirmed modes survive cleanup of the old one-shot pending mode or a Host restart. New regressions cover SQLite reopen, reset native values, restoration order for options that depend on a model switch, and fail-closed handling of missing options.
 - Usage accounting now covers both Agent Providers, not only Antigravity. Grok Build prompt responses project native counts from `result._meta.usage`, subtract measured cache reads from inclusive `inputTokens`, keep reasoning inside output, and supply the output tokens DSH uses for TPS. Both measured turns had zero cache writes; a future nonzero write is accepted only when the reported total identifies its accounting, otherwise usage is withheld. Native model context metadata from `session/new` and `session/resume` feeds DSH context occupancy; the first `request/context` uses the measured 256000 default and confirmed model changes select that model's advertised capacity. Desired-config persistence remains runtime-agnostic across ACP.
+- Fixes manual reconnect of the original session being rejected when its launch settings changed and the previous prompt outcome was unconfirmed. An explicit retry may migrate to the new launch after verifying the original Agent session, preserves the uncertain dispatch record, and does not resend the old prompt; later new input remains subject to the existing dispatch guard.
 
 ## 0.3.0-rc.5.2-sirnple.5
 

@@ -382,6 +382,59 @@ it.each(['disconnected', 'managed-disconnected', 'manual-disconnected'])(
   },
 )
 
+it('reconnects the original after a launch edit when the manual retry follows an unconfirmed prompt', async () => {
+  const f = await fixture('unconfirmed-original')
+  try {
+    await f.sidecar.beginDispatch({
+      dshSessionId: id,
+      key: 'lost',
+      provider: 'acp-test',
+      model: ACP_CURRENT_CONFIG_MODEL_ID,
+      state: 'dispatch-uncertain',
+      createdAt: 1,
+      provenance: {
+        turn: 1,
+        step: 0,
+        startSeq: 0,
+        endSeq: null,
+        anchorMessageId: 'old',
+        acceptedMessageIds: ['old'],
+      },
+    })
+    await f.sidecar.writeRecoveryState({
+      dshSessionId: id,
+      kind: 'outcome-unknown',
+      cause: 'load-failed',
+      detail: 'ACP prompt ended before its remote outcome was confirmed',
+      provider: 'acp-test',
+      acpSessionId: nativeId,
+      generation: 1,
+      updatedAt: 2,
+    })
+    f.edit()
+    await f.subject.retryOriginal(id)
+    expect(f.rpc().map((call) => call.method)).toEqual(['initialize', 'session/load'])
+    expect(await f.sidecar.readLatestBinding(id)).toMatchObject({
+      binding: { bindingEpoch: 2, agentSessionId: nativeId, committedPromptOrdinal: 1 },
+    })
+    expect(await f.sidecar.readRecoveryState(id)).toMatchObject({
+      kind: 'outcome-unknown',
+      cause: 'dispatch-unconfirmed',
+      disconnectedDispatchKey: 'lost',
+      lastUserAction: 'retry-original',
+    })
+    expect(await f.sidecar.readDispatch(id, 'lost')).toMatchObject({ state: 'dispatch-uncertain' })
+    expect(f.rpc().some((call) => call.method === 'session/prompt')).toBe(false)
+    await f.send()
+    expect(f.rpc().filter((call) => call.method === 'session/prompt')).toMatchObject([
+      { params: { sessionId: nativeId } },
+    ])
+    expect(await f.sidecar.readRecoveryState(id)).toMatchObject({ kind: 'healthy' })
+  } finally {
+    await f.close()
+  }
+})
+
 it('accepts an edited custom command even after the old wrapper has been removed', async () => {
   const f = await fixture('wrapper-moved')
   try {

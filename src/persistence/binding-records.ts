@@ -271,6 +271,32 @@ export function permitsLaunchVerification(
   )
 }
 
+/** Manual retry may migrate a launch when the original attempt ended without a confirmed outcome. */
+export function permitsOriginalRetryAfterLaunchEdit(
+  state: AcpRecoveryState | undefined,
+  id: string,
+  binding: AcpBindingData,
+): boolean {
+  if (
+    state === undefined ||
+    state.dshSessionId !== id ||
+    state.lastUserAction === 'rebind-blank' ||
+    state.disconnectedDispatchKey
+  )
+    return false
+  if (
+    (state.acpSessionId !== undefined && state.acpSessionId !== binding.agentSessionId) ||
+    (state.provider !== undefined && state.provider !== binding.provider) ||
+    (state.generation !== undefined && state.generation !== binding.generation)
+  )
+    return false
+  return (
+    (state.kind === 'outcome-unknown' && (state.cause === 'load-failed' || state.cause === 'auth-required')) ||
+    (state.kind === 'session-lost' && state.cause === 'id-not-found') ||
+    (state.kind === 'reconnect-required' && state.cause === 'load-failed')
+  )
+}
+
 export function hasReconnectableDispatch(
   state: AcpRecoveryState | undefined,
 ): state is AcpRecoveryState & { readonly disconnectedDispatchKey: string } {

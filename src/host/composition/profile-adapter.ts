@@ -157,6 +157,7 @@ import {
   hasReconnectableDispatch,
   modeIntentBindingKey,
   permitsLaunchVerification,
+  permitsOriginalRetryAfterLaunchEdit,
 } from '../../persistence/sidecar.ts'
 import type {
   AcpBindingData,
@@ -4506,6 +4507,7 @@ export class AcpProfileAdapter extends LlmAdapter {
       readonly assertCurrent?: () => void
       readonly disconnectedDispatchKey?: string
       readonly allowHistoryContinuation?: boolean
+      readonly retryOriginal?: boolean
     } = {},
   ): Promise<LaunchRestoreResult> {
     const session = this.sessionOf(sessionId)
@@ -4519,9 +4521,12 @@ export class AcpProfileAdapter extends LlmAdapter {
       throw launchRestoreUnavailable('The original ACP session, profile or subprocess host is unavailable.')
     this.assertLocalWorkingDirectory(this.canonicalCwd(session.workingDirectory))
     const state = await store.readRecoveryState(sessionId as never)
+    const retryOriginal =
+      options.retryOriginal === true && permitsOriginalRetryAfterLaunchEdit(state, sessionId, binding)
     if (
-      !permitsLaunchVerification(state, sessionId, binding, options.disconnectedDispatchKey) ||
-      (!options.disconnectedDispatchKey && (await store.hasUncertainDispatch(sessionId as never)))
+      !retryOriginal &&
+      (!permitsLaunchVerification(state, sessionId, binding, options.disconnectedDispatchKey) ||
+        (!options.disconnectedDispatchKey && (await store.hasUncertainDispatch(sessionId as never))))
     )
       throw LlmError.fromFailure({
         message: state?.detail ?? 'The previous ACP operation requires recovery.',
@@ -4703,6 +4708,7 @@ export class AcpProfileAdapter extends LlmAdapter {
           model && { id: model.id, value: model.currentValue },
           method,
           options.disconnectedDispatchKey,
+          retryOriginal,
         )
         assertCurrent()
         runtime.commitLaunchRestore()
@@ -4789,6 +4795,7 @@ export class AcpProfileAdapter extends LlmAdapter {
         throw LlmError.fromFailure({ message: 'An ACP request is still active.', code: 'ACP_RECOVERY_REQUIRED' })
       const result = await this.recoverEditedLaunch(sessionId, binding, profile, {
         assertCurrent,
+        retryOriginal: true,
         ...(hasReconnectableDispatch(priorRecovery) && {
           disconnectedDispatchKey: priorRecovery.disconnectedDispatchKey,
         }),

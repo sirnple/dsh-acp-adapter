@@ -19,6 +19,7 @@ import {
   type AcpBindingLookup,
   type AcpRecoveryState,
   permitsLaunchVerification,
+  permitsOriginalRetryAfterLaunchEdit,
   hasReconnectableDispatch,
   type AcpReconciliationData,
   type AcpReplayAssessmentData,
@@ -43,6 +44,7 @@ export {
   type AcpImDisconnect,
   type AcpRecoveryState,
   permitsLaunchVerification,
+  permitsOriginalRetryAfterLaunchEdit,
   hasReconnectableDispatch,
   type AcpReconciliationData,
   type AcpReplayAssessmentData,
@@ -276,6 +278,7 @@ export interface AcpSidecar {
     model?: { readonly id: string; readonly value: string },
     method?: 'loaded' | 'resumed',
     disconnectedDispatchKey?: string,
+    originalRetry?: boolean,
   ): Promise<AcpBindingData>
   /** Persist the dispatch uncertainty before crossing the ACP process boundary. */
   beginDispatch(record: AcpDispatchRecord, interruptedDispatchKey?: string): Promise<void>
@@ -1371,6 +1374,7 @@ class SidecarStore implements AcpSidecar {
     model?: { readonly id: string; readonly value: string },
     method: 'loaded' | 'resumed' = 'loaded',
     disconnectedDispatchKey?: string,
+    originalRetry = false,
   ): Promise<AcpBindingData> {
     assertSafeSessionId(sessionId)
     this.drainQueue()
@@ -1384,14 +1388,21 @@ class SidecarStore implements AcpSidecar {
       const recoveryRow = this.stmtGetRecoveryState?.get(sessionId) as { payload: string } | undefined
       const recovery = recoveryRow && toRecoveryState(JSON.parse(recoveryRow.payload))
       const uncertain = this.ensureDb()
-        .prepare("SELECT dispatch_key FROM dispatch_ledger WHERE dsh_session_id=? AND state='dispatch-uncertain'")
+        .prepare(
+          "SELECT dispatch_key, provider FROM dispatch_ledger WHERE dsh_session_id=? AND state='dispatch-uncertain'",
+        )
         .all(sessionId)
+      const retriedOriginal =
+        originalRetry &&
+        disconnectedDispatchKey === undefined &&
+        permitsOriginalRetryAfterLaunchEdit(recovery, sessionId, current)
       if (
         (recoveryRow && !recovery) ||
-        !permitsLaunchVerification(recovery, sessionId, current, disconnectedDispatchKey) ||
+        (!retriedOriginal && !permitsLaunchVerification(recovery, sessionId, current, disconnectedDispatchKey)) ||
         (disconnectedDispatchKey === undefined
-          ? uncertain.length !== 0
-          : uncertain.length !== 1 || uncertain[0]!.dispatch_key !== disconnectedDispatchKey)
+          ? uncertain.length !== 0 && !(retriedOriginal && uncertain.length === 1)
+          : uncertain.length !== 1 || uncertain[0]!.dispatch_key !== disconnectedDispatchKey) ||
+        (retriedOriginal && uncertain.some((entry) => entry.provider !== current.provider))
       )
         throw new Error('ACP recovery or dispatch changed during launch verification')
       const { time: _readTime, ...data } = current
@@ -1425,7 +1436,32 @@ class SidecarStore implements AcpSidecar {
           generation: current.generation,
         },
       })
-      if (disconnectedDispatchKey === undefined)
+      if (retriedOriginal) {
+        const guard = uncertain[0]
+        this.upsertRecoveryState(
+          guard === undefined
+            ? {
+                dshSessionId: sessionId,
+                kind: 'healthy',
+                provider: current.provider,
+                acpSessionId: current.agentSessionId,
+                generation: current.generation,
+                lastUserAction: 'retry-original',
+                updatedAt: time,
+              }
+            : {
+                dshSessionId: sessionId,
+                kind: 'outcome-unknown',
+                cause: 'dispatch-unconfirmed',
+                disconnectedDispatchKey: String(guard.dispatch_key),
+                provider: current.provider,
+                acpSessionId: current.agentSessionId,
+                generation: current.generation,
+                lastUserAction: 'retry-original',
+                updatedAt: time,
+              },
+        )
+      } else if (disconnectedDispatchKey === undefined)
         this.upsertRecoveryState({
           dshSessionId: sessionId,
           kind: 'healthy',
