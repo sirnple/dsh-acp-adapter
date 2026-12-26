@@ -2,7 +2,7 @@ import { MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import LlmRuntime, { createUserMessage } from '@deepseek-ai/dsh-llm'
 import SessionStore from '@deepseek-ai/dsh-session-store'
@@ -37,6 +37,8 @@ async function harness(
     failFirstStart?: boolean
     failFirstPrompt?: () => Error
     usageByTurn?: readonly unknown[]
+    /** Exercise the vendor-confirmed Antigravity projection without starting a child. */
+    antigravity?: boolean
   } = {},
 ) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'acp-unbound-'))
@@ -57,13 +59,21 @@ async function harness(
   await ctx.plugin(AgentRegistry)
   await ctx.plugin(AgentLoop)
   await ctx.plugin(AcpSessionFacts)
-  installAcpBackendGuard(ctx, { sidecar, ownsProvider: (provider) => provider === 'acp-unbound' })
+  const profileId = options.antigravity === true ? 'antigravity' : 'unbound'
+  const routeId = `acp-${profileId}`
+  installAcpBackendGuard(ctx, { sidecar, ownsProvider: (provider) => provider === routeId })
   const sessionId = SessionId('unbound-continuation')
   const prompts: string[] = []
   let starts = 0
   const adapter = new AcpProfileAdapter(
-    'unbound',
-    () => ({ name: 'Unbound', command: 'scripted-acp', args: [], env: {} }),
+    profileId,
+    () => ({
+      name: options.antigravity === true ? 'Antigravity' : 'Unbound',
+      command: 'scripted-acp',
+      args: [],
+      env: {},
+      ...(options.antigravity === true ? { runtime: 'antigravity' as const } : {}),
+    }),
     { ok: true, seam: undefined as never },
     (id) => acpSessionView(ctx, ctx.sessions.get(id as never)),
     {
@@ -71,7 +81,7 @@ async function harness(
       settle: (id, key) => sidecar.settleDispatch(id as never, key),
       read: (id, key) => sidecar.readDispatch(id as never, key),
     },
-    () => ({ listModels: async () => [{ id: 'scripted', name: 'Scripted', provider: 'acp-unbound' }] }),
+    () => ({ listModels: async () => [{ id: 'scripted', name: 'Scripted', provider: routeId }] }),
     () => ({
       acpSessionId: 'remote-session',
       start: async () => {
@@ -97,8 +107,8 @@ async function harness(
     }),
     sidecar,
   )
-  ctx.llm.registerAdapter(['acp-unbound'], adapter)
-  const agent = await ctx.agentLoop.create(sessionId, { provider: 'acp-unbound', model: 'scripted' }, { cwd: root })
+  ctx.llm.registerAdapter([routeId], adapter)
+  const agent = await ctx.agentLoop.create(sessionId, { provider: routeId, model: 'scripted' }, { cwd: root })
   cleanup.push(() => adapter.disposeSession({ id: agent.session.id, identity: agent.session }))
   const lastTurnEnd = () => agent.session.snapshotEvents().findLast((event) => event.type === 'turn/end')
   return { ctx, agent, sidecar, prompts, lastTurnEnd }
@@ -432,5 +442,101 @@ describe('Agent usage without a confirmed native accounting contract', () => {
     }
     expect(h.prompts).toHaveLength(2)
     expect(await h.sidecar.readLatestBinding(h.agent.session.id)).toMatchObject({ status: 'ok' })
+  })
+})
+
+describe('Agent usage with the measured Antigravity accounting contract', () => {
+  it('projects disjoint cache buckets and reasoning once before the terminal finish', async () => {
+    const h = await harness({
+      antigravity: true,
+      usageByTurn: [
+        {
+          inputTokens: 2298,
+          outputTokens: 21,
+          cachedReadTokens: 9558,
+          cachedWriteTokens: 0,
+          thoughtTokens: 19,
+          totalTokens: 11877,
+        },
+      ],
+    })
+    h.agent.followup(user('count'))
+    await h.agent.whenIdle()
+    const message = h.agent.session.snapshotEvents().find((event) => event.type === 'assistant/message')
+    expect(message?.type === 'assistant/message' ? message.data.usage : undefined).toEqual({
+      inputTokens: 2298,
+      outputTokens: 21,
+      cacheReadTokens: 9558,
+      cacheWriteTokens: 0,
+      reasoningTokens: 19,
+      totalTokens: 11877,
+    })
+    const chunks =
+      message?.type === 'assistant/message'
+        ? message.data.stream.flatMap((entry) => (entry.type === 'chunk' ? [entry.chunk] : []))
+        : []
+    expect(chunks.map((chunk) => chunk.type)).toEqual(['usage', 'finish'])
+    expect(h.agent.session.snapshotEvents().find((event) => event.type === 'request/context')).toMatchObject({
+      data: { contextWindow: 1_048_576 },
+    })
+    expect(h.lastTurnEnd()).toMatchObject({ data: { reason: { kind: 'completed' } } })
+  })
+
+  it('adds each prompt report independently instead of treating it as session-cumulative', async () => {
+    const h = await harness({
+      antigravity: true,
+      usageByTurn: [
+        {
+          inputTokens: 11755,
+          outputTokens: 22,
+          cachedReadTokens: 0,
+          cachedWriteTokens: 0,
+          thoughtTokens: 20,
+          totalTokens: 11777,
+        },
+        {
+          inputTokens: 2298,
+          outputTokens: 21,
+          cachedReadTokens: 9558,
+          cachedWriteTokens: 0,
+          thoughtTokens: 19,
+          totalTokens: 11877,
+        },
+      ],
+    })
+    for (let turn = 1; turn <= 2; turn += 1) {
+      h.agent.followup(user('count'))
+      await vi.waitFor(() =>
+        expect(h.agent.session.snapshotEvents().filter((event) => event.type === 'turn/end')).toHaveLength(turn),
+      )
+      await h.agent.whenIdle()
+    }
+    const usages = h.agent.session
+      .snapshotEvents()
+      .flatMap((event) =>
+        event.type === 'assistant/message' && event.data.usage !== undefined ? [event.data.usage] : [],
+      )
+    expect(usages).toHaveLength(2)
+    expect(usages[0]).toMatchObject({ inputTokens: 11755, outputTokens: 22, cacheReadTokens: 0 })
+    expect(usages[1]).toMatchObject({ inputTokens: 2298, outputTokens: 21, cacheReadTokens: 9558 })
+  })
+
+  it.each([
+    ['input includes cache', { totalTokens: 11260, inputTokens: 11227, outputTokens: 33, cachedReadTokens: 384 }],
+    ['negative input', { totalTokens: 1, inputTokens: -1, outputTokens: 2 }],
+    ['incomplete', { inputTokens: 1 }],
+    ['non-integer output', { totalTokens: 3, inputTokens: 1, outputTokens: 1.5 }],
+    ['inconsistent optional bucket', { totalTokens: 4, inputTokens: 1, outputTokens: 2, cachedReadTokens: -1 }],
+  ])('preserves the reply without native usage for an unsafe report (%s)', async (_name, usage) => {
+    const h = await harness({ antigravity: true, usageByTurn: [usage] })
+    h.agent.followup(user('count'))
+    await h.agent.whenIdle()
+    const message = h.agent.session.snapshotEvents().find((event) => event.type === 'assistant/message')
+    expect(message?.type === 'assistant/message' ? message.data.usage : 'missing').toBeUndefined()
+    expect(message?.type === 'assistant/message' ? message.data.message.content : []).toContainEqual({
+      type: 'text',
+      text: 'agent answer',
+    })
+    expect(h.lastTurnEnd()).toMatchObject({ data: { reason: { kind: 'completed' } } })
   })
 })

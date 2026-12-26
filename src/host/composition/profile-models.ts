@@ -3,6 +3,7 @@ import type * as acp from '@agentclientprotocol/sdk'
 import { LlmError } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, LlmModelInfo, LlmResolvedModelInfo } from '@deepseek-ai/dsh-llm'
 import type { AcpStubAgentConfig } from '../../domain/session/agent-config.ts'
+import { effectiveRuntimeOf } from '../../contract/agent-config.ts'
 import type { AcpLogFields } from '../../domain/observability/logging.ts'
 import type { SubprocessSeamResolution } from '../../runtime/process/subprocess.ts'
 import { acpLaunchEnvironment, profileLauncher } from '../../domain/session/launch-fingerprint.ts'
@@ -119,6 +120,8 @@ export function createNativeProfileProbe(
 export class ProfileModelCatalog {
   private probeGeneration: ProfileGeneration | undefined
   private readonly discoveryListeners = new Set<() => void>()
+  /** Capacity most recently asserted by a live Agent through usage_update.size. */
+  private readonly observedContextWindows = new Map<string, number>()
   constructor(
     private readonly profileId: string,
     private readonly readConfig: () => AcpStubAgentConfig | undefined,
@@ -146,6 +149,17 @@ export class ProfileModelCatalog {
         return model
       })
     return models
+  }
+
+  /**
+   * Keep model context metadata aligned with the Agent's own occupancy report.
+   * ACP exposes no static per-model window in its probe, so a live
+   * usage_update.size is the authoritative capability for later resolutions.
+   */
+  observeContextWindow(provider: string, size: number | undefined): void {
+    if (size === undefined || !Number.isSafeInteger(size) || size <= 0) return
+    if (this.observedContextWindows.get(provider) === size) return
+    this.observedContextWindows.set(provider, size)
   }
 
   /** A composer that opened before the native picker finished discovery receives that same result. */
@@ -245,11 +259,23 @@ export class ProfileModelCatalog {
     const reasoning = reasoningDefaults(generation.config, found?.id, advertised)
     const { inputModalities: _probeModalities, ...identity } = found ?? { provider, id: model, name: model }
     const inputModalities = this.currentInputModalities(provider, model, generation)
+    const contextWindow = this.contextWindowFor(provider, generation.config)
     return {
       ...identity,
+      ...(contextWindow === undefined ? {} : { context: { contextWindow } }),
       ...(reasoning === undefined ? {} : { reasoning }),
       ...(inputModalities === undefined ? {} : { inputModalities }),
     }
+  }
+
+  private contextWindowFor(provider: string, config: AcpStubAgentConfig): number | undefined {
+    const observed = this.observedContextWindows.get(provider)
+    if (observed !== undefined) return observed
+    // Antigravity ACP reports no catalogue capacity in session/new. Its 1.6.4
+    // runtime reports size=1048576 on every usage_update, including the first
+    // prompt of a cold session; use that confirmed value before the first
+    // report arrives so the initial request/context already has a denominator.
+    return effectiveRuntimeOf(this.profileId, config) === 'antigravity' ? 1_048_576 : undefined
   }
 }
 

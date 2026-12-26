@@ -207,6 +207,7 @@ import { AcpSteeringRequestError, supportsFork } from '../../protocol/v1/connect
 import type { AcpSessionNotification } from '../../protocol/v1/types.ts'
 import type { AcpHistoryForkPoint } from '../../contract/fork-point.ts'
 import { ReplySegments } from './reply-segments.ts'
+import { projectAntigravityTokenUsage } from './antigravity-usage.ts'
 import { AcpLocalSettlementError } from './local-settlement.ts'
 import type { AcpLocalSettlementStatus } from './local-settlement.ts'
 
@@ -3833,11 +3834,14 @@ export class AcpProfileAdapter extends LlmAdapter {
                 await cancelledRuntimeRetirement
               })
             }
-            // ACP prompt usage has no confirmed cross-Agent accounting contract:
-            // counts may be cumulative and input may include cache traffic.
-            // DSH usage requires per-attempt, disjoint input/cache buckets. Keep
-            // native accounting absent until that translation is provable;
-            // Agent context occupancy remains available through usage_update.
+            // ACP prompt usage has no cross-Agent accounting contract: another
+            // profile's counts may be cumulative or include cache in input.
+            // Only Antigravity's measured per-prompt, disjoint buckets are
+            // projected; all other profiles keep native accounting absent.
+            if (profileKind === 'antigravity') {
+              const usage = projectAntigravityTokenUsage(response.usage)
+              if (usage !== undefined) pushChunk({ type: 'usage', usage })
+            }
             const cancelledModel =
               response.stopReason === 'cancelled' && runtime.cancelledSessionRefreshPending === true
             if (
@@ -5107,7 +5111,11 @@ export class AcpProfileAdapter extends LlmAdapter {
         )
           return
         const kind = notification.update.sessionUpdate
-        if (kind === 'config_option_update' || kind === 'current_mode_update' || kind === 'usage_update')
+        if (kind === 'usage_update') {
+          this.models.observeContextWindow(`acp-${this.profileId}`, runtime.contextUsage?.size)
+          void this.persistRuntimeSnapshot(sessionId, runtime)
+        }
+        if (kind === 'config_option_update' || kind === 'current_mode_update')
           void this.persistRuntimeSnapshot(sessionId, runtime)
         recordCodeBuddyReview?.(runtime.agentInfo?.name, notification)
       },
