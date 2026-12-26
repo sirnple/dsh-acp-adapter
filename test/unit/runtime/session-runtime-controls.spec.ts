@@ -27,6 +27,7 @@ async function fixture(
   responseMode: 'code' | 'null' | 'omitted' = 'code',
   diagnosticTrace?: LiveDiagnosticTrace,
   responseModels: 'none' | 'grok' = 'none',
+  creditOnlyUsage = false,
 ) {
   const script = `
     const send = value => process.stdout.write(JSON.stringify(value)+'\\n');
@@ -72,6 +73,7 @@ async function fixture(
           return;
         }
         update('parent',{sessionUpdate:'usage_update',used:100,size:1000});
+        if(${creditOnlyUsage}) update('parent',{sessionUpdate:'usage_update',used:0,size:0,cost:{amount:5,currency:''}});
         if(${foreignUpdates}) {
           update('child',{sessionUpdate:'config_option_update',configOptions:option('plan')});
           update('child',{sessionUpdate:'current_mode_update',currentModeId:'plan'});
@@ -204,6 +206,12 @@ it('does not let external child notifications overwrite the parent controls or u
   expect(runtime.configOptions?.[0]?.currentValue).toBe('code')
   expect(runtime.currentModeId).toBe('code')
   expect(runtime.contextUsage?.used).toBe(100)
+})
+
+it('keeps real context occupancy when a later credit-only frame reports used=0,size=0', async () => {
+  const runtime = await fixture(false, undefined, undefined, false, 'none', 'code', 'code', undefined, 'none', true)
+  await runtime.prompt([{ type: 'text', text: 'test' }], () => {})
+  expect(runtime.contextUsage).toMatchObject({ used: 100, size: 1000 })
 })
 
 it.each([

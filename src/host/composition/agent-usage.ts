@@ -10,9 +10,24 @@ export function projectAcpTokenUsage(
   response: { readonly usage?: unknown; readonly _meta?: unknown },
   contextUsage?: { readonly used: number },
 ): TokenUsage | undefined {
-  if (runtime === 'antigravity') return projectAntigravityTokenUsage(response.usage, contextUsage?.used)
-  if (runtime === 'grok') return projectGrokTokenUsage(response._meta)
-  return undefined
+  const contextUsed = nonNegativeInteger(contextUsage?.used)
+  if (runtime === 'antigravity') return projectAntigravityTokenUsage(response.usage, contextUsed)
+  if (runtime === 'grok') return projectGrokTokenUsage(response._meta, contextUsed)
+  return contextUsed === undefined ? undefined : { inputTokens: contextUsed, outputTokens: 0, totalTokens: contextUsed }
+}
+
+/** Prefer the prompt's context snapshot while keeping the response output count. */
+function withContextUsage(usage: TokenUsage, contextUsed: number | undefined): TokenUsage {
+  const authoritativeContext = nonNegativeInteger(contextUsed)
+  if (authoritativeContext === undefined) return usage
+  const total = authoritativeContext + usage.outputTokens
+  if (!Number.isSafeInteger(total)) return usage
+  return {
+    inputTokens: authoritativeContext,
+    outputTokens: usage.outputTokens,
+    totalTokens: total,
+    ...(usage.reasoningTokens === undefined ? {} : { reasoningTokens: usage.reasoningTokens }),
+  }
 }
 
 /**
@@ -46,25 +61,14 @@ export function projectAntigravityTokenUsage(usage: unknown, contextUsed?: numbe
   const totalTokens =
     reportedTotal === undefined || reportedTotal === null ? componentTotal : nonNegativeInteger(reportedTotal)
   if (totalTokens === undefined || totalTokens !== componentTotal) return undefined
-  const authoritativeContext = nonNegativeInteger(contextUsed)
-  if (authoritativeContext !== undefined) {
-    const total = authoritativeContext + outputTokens
-    if (!Number.isSafeInteger(total)) return undefined
-    return {
-      inputTokens: authoritativeContext,
-      outputTokens,
-      totalTokens: total,
-      ...(reasoningTokens === undefined ? {} : { reasoningTokens }),
-    }
-  }
-  return {
+  return withContextUsage({
     inputTokens,
     outputTokens,
     totalTokens,
     ...(cacheReadTokens === undefined ? {} : { cacheReadTokens }),
     ...(cacheWriteTokens === undefined ? {} : { cacheWriteTokens }),
     ...(reasoningTokens === undefined ? {} : { reasoningTokens }),
-  }
+  }, contextUsed)
 }
 
 /**
@@ -78,7 +82,7 @@ export function projectAntigravityTokenUsage(usage: unknown, contextUsed?: numbe
  * Measured inputTokens includes cachedReadTokens; both cacheCreationTokens
  * readings were zero. outputTokens includes reasoningTokens.
  */
-export function projectGrokTokenUsage(meta: unknown): TokenUsage | undefined {
+export function projectGrokTokenUsage(meta: unknown, contextUsed?: number): TokenUsage | undefined {
   if (!record(meta)) return undefined
   const usage = meta['usage']
   if (!record(usage)) return undefined
@@ -120,14 +124,14 @@ export function projectGrokTokenUsage(meta: unknown): TokenUsage | undefined {
     totalTokens = confirmedTotal
   }
   if (inputTokens < 0 || !Number.isSafeInteger(totalTokens)) return undefined
-  return {
+  return withContextUsage({
     inputTokens,
     outputTokens,
     totalTokens,
     ...(cacheReadTokens === undefined ? {} : { cacheReadTokens }),
     ...(cacheWriteTokens === undefined ? {} : { cacheWriteTokens }),
     ...(reasoningTokens === undefined ? {} : { reasoningTokens }),
-  }
+  }, contextUsed)
 }
 
 function record(value: unknown): value is Record<string, unknown> {

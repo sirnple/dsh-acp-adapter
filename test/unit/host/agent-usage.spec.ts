@@ -178,6 +178,32 @@ it('keeps raw Antigravity usage when the prompt reported no usable context occup
   expect(projectAcpTokenUsage('antigravity', response, { used: 1.5 })).toMatchObject({ inputTokens: 2298 })
 })
 
+it.each(['codex', 'claude', 'opencode', 'codebuddy', 'devin'])(
+  'uses the vendor context snapshot for %s even when its prompt response carries cumulative usage',
+  (runtime) => {
+    expect(
+      projectAcpTokenUsage(
+        runtime,
+        { usage: { inputTokens: 1000000, outputTokens: 5000, totalTokens: 1005000 } },
+        { used: 263859 },
+      ),
+    ).toEqual({ inputTokens: 263859, outputTokens: 0, totalTokens: 263859 })
+    expect(projectAcpTokenUsage(runtime, {})).toBeUndefined()
+  },
+)
+
+it('prefers Grok usage_update context occupancy over its whole-prompt _meta usage', () => {
+  const meta = {
+    usage: { inputTokens: 18396, outputTokens: 381, cachedReadTokens: 1536, reasoningTokens: 380, totalTokens: 18777 },
+  }
+  expect(projectAcpTokenUsage('grok', { _meta: meta }, { used: 12000 })).toEqual({
+    inputTokens: 12000,
+    outputTokens: 381,
+    totalTokens: 12381,
+    reasoningTokens: 380,
+  })
+})
+
 it('does not treat an unknown runtime or unmetered response as native accounting', () => {
   expect(
     projectAcpTokenUsage('unknown', { usage: { inputTokens: 1, outputTokens: 2, totalTokens: 3 } }),

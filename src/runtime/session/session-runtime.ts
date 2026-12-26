@@ -1952,12 +1952,22 @@ export class AcpSessionRuntime {
     }
     if (update.sessionUpdate === 'usage_update') {
       const cost = update.cost
-      this.usageSnapshot = {
-        used: update.used,
-        size: update.size,
-        ...(cost === undefined
-          ? {}
-          : { cost: cost === null ? null : { amount: cost.amount, currency: cost.currency } }),
+      // Some agents also use usage_update to carry credit-only frames with
+      // used=0,size=0. Those are not a context measurement and must not erase
+      // the last real occupancy snapshot.
+      if (
+        Number.isSafeInteger(update.used) &&
+        update.used >= 0 &&
+        Number.isSafeInteger(update.size) &&
+        update.size > 0
+      ) {
+        this.usageSnapshot = {
+          used: update.used,
+          size: update.size,
+          ...(cost === undefined
+            ? {}
+            : { cost: cost === null ? null : { amount: cost.amount, currency: cost.currency } }),
+        }
       }
     }
   }
