@@ -88,4 +88,16 @@ describe('Agent compatibility boundaries', () => {
     expect(sameSwitchableAgent(undefined, 'Grok Build', grok)).toBe(true)
     expect(sameSwitchableAgent(undefined, 'OpenCode', grok)).toBe(false)
   })
+
+  it('allows Antigravity named model changes only with its explicit runtime and reported server identity', () => {
+    const antigravity = { command: 'agy.exe', args: ['acp'], runtime: 'antigravity' as const }
+    expect(supportsAgentManagedModels('Antigravity ACP Server', antigravity)).toBe(true)
+    expect(supportsAgentManagedModels('Antigravity', antigravity)).toBe(true)
+    expect(supportsAgentManagedModels(undefined, antigravity)).toBe(false)
+    expect(supportsAgentManagedModels('replacement', antigravity)).toBe(false)
+    expect(supportsAgentManagedModels('Antigravity ACP Server', { command: 'agy.exe', args: ['acp'] })).toBe(false)
+    expect(sameSwitchableAgent('Antigravity ACP Server', 'Antigravity ACP Server', antigravity)).toBe(true)
+    expect(sameSwitchableAgent('Antigravity ACP Server', 'replacement', antigravity)).toBe(false)
+    expect(sameSwitchableAgent(undefined, 'Antigravity ACP Server', antigravity)).toBe(false)
+  })
 })

@@ -238,6 +238,41 @@ describe('ACP model display labels', () => {
     expect(supportsNamedModelSwitch({ ...result, agentInfo: { name: 'replacement', version: '1' } }, grok)).toBe(false)
   })
 
+  it('allows Antigravity ACP Server named switching only with its explicit runtime and reported identity', () => {
+    const configOptions: acp.SessionConfigOption[] = [
+      {
+        id: 'model',
+        name: 'Model',
+        type: 'select',
+        category: 'model',
+        currentValue: 'gemini-4-neon',
+        options: [
+          { name: 'Gemini 4 Neon', value: 'gemini-4-neon' },
+          { name: 'Gemini 4 Carbon', value: 'gemini-4-carbon' },
+        ],
+      },
+    ]
+    const antigravity = {
+      name: 'Google AI Plan',
+      command: 'agy.exe',
+      args: ['acp'],
+      env: {},
+      runtime: 'antigravity' as const,
+    }
+    const result = {
+      configOptions,
+      agentInfo: { name: 'Antigravity ACP Server', version: '1.6.4' },
+      agentCapabilities: { loadSession: true },
+    }
+    expect(supportsNamedModelSwitch(result, antigravity)).toBe(true)
+    expect(supportsNamedModelSwitch(result)).toBe(false)
+    expect(supportsNamedModelSwitch({ ...result, agentInfo: undefined }, antigravity)).toBe(false)
+    expect(supportsNamedModelSwitch({ ...result, agentCapabilities: { loadSession: false } }, antigravity)).toBe(false)
+    expect(
+      supportsNamedModelSwitch({ ...result, agentInfo: { name: 'replacement', version: '1.6.4' } }, antigravity),
+    ).toBe(false)
+  })
+
   it('escapes a real declared model that collides with the host-only current-configuration route', () => {
     const [entry] = probeModels('acp-test', [
       {

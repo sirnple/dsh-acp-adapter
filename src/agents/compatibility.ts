@@ -52,15 +52,19 @@ export function hasModelSpecificConfiguration(agentName: string | undefined): bo
  * OpenCode and CodeBuddy report their identity on the handshake; an anonymous
  * CodeBuddy launch qualifies only when the profile explicitly names that runtime.
  * Grok Build 1.0.116 omits `agentInfo`, so its explicit `runtime: 'grok'` is
- * the binding. When the peer does report a name, it must still identify Grok.
+ * the binding. Antigravity ACP Server 1.6.4 reports its name and capabilities;
+ * an explicit `runtime: 'antigravity'` with that identity qualifies as well.
+ * When a peer does report a name, it must still identify the bound runtime.
  */
 function switchablePeer(
   agentName: string | undefined,
   profile?: Pick<AcpStubAgentConfig, 'command' | 'args' | 'runtime'>,
-): 'opencode' | 'codebuddy' | 'grok' | undefined {
+): 'opencode' | 'codebuddy' | 'grok' | 'antigravity' | undefined {
   if (isOpenCodePeer(agentName)) return 'opencode'
   if (agentName === undefined ? isAnonymousCodeBuddyLaunch(profile) : isCodeBuddyPeer(agentName)) return 'codebuddy'
   if (profile?.runtime === 'grok' && (agentName === undefined || /^grok(?:\b|$)/i.test(agentName))) return 'grok'
+  if (profile?.runtime === 'antigravity' && agentName !== undefined && /^antigravity(?: acp server)?$/i.test(agentName))
+    return 'antigravity'
   return undefined
 }
 
