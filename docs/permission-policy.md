@@ -71,6 +71,10 @@ DSH 默认使用 `ask`。`never` 会直接拒绝需要原生审批的请求。`d
 
 上游为每个 DSH MCP 连接随机生成 `dshteam_<nonce>`，避免不同连接、工具缓存和身份混淆。本 fork 保留该名称。配套 Provider Hub 在启动配置中设置 `DSH_ACP_ANTIGRAVITY_ALLOW_DSH_TOOLS=1` 后，适配器在桥接创建时取得本次实际服务器名，并在把该 MCP 服务器交给 Antigravity 前，将精确规则 `mcp(dshteam_<nonce>/*)` 添加到该账号全局 `settings.json` 的 `permissions.allow`。规则仅匹配当前连接的服务器与工具。桥关闭时只删除这次添加的规则；同一进程中的修改按顺序写入。受管账号的设置路径由 `ANTIGRAVITY_GEMINI_DIR` 指定，系统账号使用 `~/.gemini/antigravity-cli/settings.json`。适配器不代替 Antigravity 回答 `session/request_permission`，也不放行其自带工具；Antigravity 仍按自身优先级执行 `deny > ask > allow`，其他设置和已有规则保留。进程被强制终止可能留下该一次性随机名的规则。DSH 的参数校验、沙箱和执行守卫仍独立生效。
 
+## Grok Build 的 MCP 工具放行
+
+Grok Build 的 `--allow` 只能作为顶层启动参数传入，会话运行期间不能增加规则。因此 Provider Hub 启动 `grok-acp-proxy.js` 时传入 `--allow "MCPTool(dshteam_*__*)"`，在 `agent` 前生效，并以 `--no-leader` 建立独立进程，不再使用 `--always-approve`。该规则只放行名称属于 DSH 桥保留前缀 `dshteam_` 且格式为 `<server>__<tool>` 的 MCP 工具；Grok 自带工具、其他 MCP 服务器和用户已有 `deny` 规则不受这条规则替代。桥仍为每个连接生成随机 `dshteam_<nonce>` 和随机 HTTP 路径。适配器在桥说明中要求调用完整的 `${serverName}__<tool>` 名称，避免 Grok 先调用未限定名称触发权限请求。经桥执行的 DSH 工具仍经过 DSH 的参数、沙箱和执行守卫。
+
 ## CodeBuddy 的人工规则
 
 CodeBuddy 的 `auto` 模式可能直接写入，即使配置了 `permissions.ask`，DSH 也未必收到请求。需要人工确认时，请在隔离项目中先验证 `default` 模式及实际使用的规则。

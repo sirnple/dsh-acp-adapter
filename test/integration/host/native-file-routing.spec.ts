@@ -1030,3 +1030,119 @@ it.skipIf(process.env.DSH_ACP_LIVE_AGY_COMMAND === undefined)(
   },
   120_000,
 )
+
+it.skipIf(process.env.DSH_ACP_LIVE_GROK_COMMAND === undefined)(
+  'lets real Grok Build approve only the qualified DSH MCP tool through its launch allow rule',
+  async () => {
+    const command = process.env.DSH_ACP_LIVE_GROK_COMMAND!
+    const f = await localHost()
+    const { lease } = await f.open('grok')
+    const server = lease.servers[0]!
+    if (!('url' in server)) throw new Error('Expected an HTTP MCP bridge')
+    expect(server.name).toMatch(/^dshteam_[0-9a-f]{16}$/)
+    expect(lease.instructions).toContain(`${server.name}__<tool>`)
+    const qualified = `${server.name}__read`
+    const results: Array<{ name: string; isError: boolean }> = []
+    f.ctx.on('tools/result', (execution, result) => {
+      results.push({ name: execution.name, isError: result.isError })
+    })
+    const permissionRequests: unknown[] = []
+    const errors: string[] = []
+    const child = spawn(command, ['--allow', 'MCPTool(dshteam_*__*)', 'agent', '--no-leader', 'stdio'], {
+      cwd: process.cwd(),
+      env: { ...process.env, GROK_NO_AUTO_UPDATE: '1', GROK_SUBAGENTS: '0' },
+      windowsHide: true,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    })
+    cleanup.push(async () => {
+      if (child.exitCode === null) child.kill()
+      if (child.exitCode === null) await new Promise<void>((resolve) => child.once('exit', () => resolve()))
+    })
+    const send = (message: unknown) => child.stdin.write(JSON.stringify(message) + '\n')
+    const finished = new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(
+        () => reject(new Error(`Live Grok Build probe timed out. stderr: ${child.stderr.read()}`)),
+        150_000,
+      )
+      createInterface({ input: child.stdout }).on('line', (line) => {
+        let message: any
+        try {
+          message = JSON.parse(line)
+        } catch {
+          return
+        }
+        if (message.method === 'session/request_permission') {
+          permissionRequests.push(message.params?.toolCall ?? null)
+          send({ jsonrpc: '2.0', id: message.id, result: { outcome: { outcome: 'cancelled' } } })
+        } else if (message.method !== undefined && message.id !== undefined) {
+          send({ jsonrpc: '2.0', id: message.id, error: { code: -32601, message: 'unsupported' } })
+        } else if (message.id === 1) {
+          if (message.error !== undefined) {
+            errors.push(JSON.stringify(message.error))
+            clearTimeout(timer)
+            resolve()
+            return
+          }
+          send({
+            jsonrpc: '2.0',
+            id: 2,
+            method: 'session/new',
+            params: {
+              cwd: process.cwd(),
+              mcpServers: [{ type: 'http', name: server.name, url: server.url, headers: [] }],
+            },
+          })
+        } else if (message.id === 2) {
+          if (message.error !== undefined) {
+            errors.push(JSON.stringify(message.error))
+            clearTimeout(timer)
+            resolve()
+            return
+          }
+          send({
+            jsonrpc: '2.0',
+            id: 3,
+            method: 'session/prompt',
+            params: {
+              sessionId: message.result.sessionId,
+              prompt: [
+                {
+                  type: 'text',
+                  text: `Call the MCP tool whose fully qualified name is exactly ${qualified}. Use use_tool with tool_name set exactly to ${qualified} and tool_input {"file_path":${JSON.stringify(process.cwd() + '\\package.json')}}. Call it once, then reply with the exact returned file content. Do not call unqualified names or any other tool.`,
+                },
+              ],
+            },
+          })
+        } else if (message.id === 3) {
+          if (message.error !== undefined) errors.push(JSON.stringify(message.error))
+          clearTimeout(timer)
+          resolve()
+        }
+      })
+      child.on('error', reject)
+    })
+    try {
+      setTimeout(
+        () =>
+          send({
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'initialize',
+            params: {
+              protocolVersion: 1,
+              clientCapabilities: {},
+              clientInfo: { name: 'dsh-acp-live-test', version: '1' },
+            },
+          }),
+        1200,
+      )
+      await finished
+      expect(errors).toEqual([])
+      expect(permissionRequests).toEqual([])
+      expect(results).toEqual([{ name: 'read', isError: false }])
+    } finally {
+      if (child.exitCode === null) child.kill()
+    }
+  },
+  170_000,
+)

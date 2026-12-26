@@ -18,10 +18,11 @@ export function executableOverrideEnvFor(runtime: AcpAgentId | undefined): strin
   return undefined
 }
 
-export function toolDiscoveryInstructions(runtime: string | undefined): string {
-  return runtime === 'devin'
-    ? devinToolDiscoveryInstructions
-    : 'Use supported discovery operations to fetch the needed definitions, including entries missing from a truncated catalog.'
+export function toolDiscoveryInstructions(runtime: string | undefined, serverName?: string): string {
+  if (runtime === 'devin') return devinToolDiscoveryInstructions
+  if (runtime === 'grok')
+    return `Grok MCP tools are named \`${serverName ?? 'server'}__<tool>\`. Call them through \`use_tool\` with \`tool_name\` set to that exact fully qualified name, never an unqualified tool name.`
+  return 'Use supported discovery operations to fetch the needed definitions, including entries missing from a truncated catalog.'
 }
 
 export function modelProbeOptions(

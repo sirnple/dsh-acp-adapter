@@ -4,6 +4,20 @@
 
 This log also covers release candidates. Check [GitHub Releases](https://github.com/zaimokuza-yoshiteru/dsh-acp-adapter/releases) for published installation commands, dates and package checksums.
 
+## 0.3.0-rc.5.2-sirnple.5
+
+### 中文
+
+- 为 Grok Build 增加显式 `grok` runtime，并将该身份用于工具说明。Grok 的 ACP MCP 工具名是 server-qualified 名称 `dshteam_<nonce>__<tool>`；桥的说明现在要求通过 `use_tool` 传入完整名称，避免先尝试未限定名称而产生额外授权请求。
+- 保持每个连接的随机 `dshteam_<nonce>` 与随机 URL 路径。Grok 的 `--allow` 只接受在进程启动时传入的顶层参数，运行中不能添加规则；Provider Hub 因此不再向 Grok 传 `--always-approve`，改为在启动时只放行 `MCPTool(dshteam_*__*)`。该规则只覆盖 DSH 桥保留服务器前缀的合格工具调用，不覆盖 Grok 自带工具或其他 MCP 服务器。桥的实际 HTTP 端点仍由随机 URL 路径控制访问。
+- 真实 `grok 1.0.116` 通过 ACP 连接实际 DSH 回环 MCP 桥，提示要求调用 `${serverName}__read`；`session/request_permission` 为 0，DSH `read` 返回 `isError: false`。
+
+### English
+
+- Adds an explicit `grok` runtime for Grok Build and uses that identity for tool instructions. Grok's ACP MCP tool names are server-qualified as `dshteam_<nonce>__<tool>`; the bridge instructions now require passing the full name through `use_tool`, avoiding an initial unqualified attempt and its extra approval request.
+- Keeps each connection's random `dshteam_<nonce>` and random URL path. Grok accepts `--allow` only as a top-level flag fixed at process launch and offers no runtime rule addition; Provider Hub therefore stops passing `--always-approve` to Grok and launches it with only `MCPTool(dshteam_*__*)` allowed. That rule covers qualified tool calls on the reserved DSH bridge server prefix, not Grok built-in tools or other MCP servers. The actual HTTP endpoint remains guarded by its random URL path.
+- Real `grok 1.0.116` connected over ACP to the actual DSH loopback MCP bridge and was asked for `${serverName}__read`: `session/request_permission` count was 0 and DSH `read` returned `isError: false`.
+
 ## 0.3.0-rc.5.2-sirnple.4
 
 ### 中文

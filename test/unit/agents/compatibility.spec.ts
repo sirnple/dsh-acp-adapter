@@ -1,10 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import { effectiveRuntimeOf, retiredAgentReason, ACP_AGENT_IDS } from '../../../src/contract/agent-config.ts'
+import {
+  effectiveRuntimeOf,
+  retiredAgentReason,
+  ACP_AGENT_IDS,
+  runtimeForCatalogId,
+} from '../../../src/contract/agent-config.ts'
 import {
   hasModelSpecificConfiguration,
   modelProbeOptions,
   sessionCompatibilityOptions,
   executableOverrideEnvFor,
+  toolDiscoveryInstructions,
 } from '../../../src/agents/compatibility.ts'
 
 describe('Agent compatibility boundaries', () => {
@@ -55,5 +61,15 @@ describe('Agent compatibility boundaries', () => {
     expect(retiredAgentReason('kimi')).toBeDefined()
     expect(retiredAgentReason('kimi', { runtime: 'codex' })).toBeUndefined()
     expect(effectiveRuntimeOf('kimi', { runtime: 'codex' })).toBe('codex')
+  })
+
+  it('binds Grok Build explicitly and tells it to use the current server-qualified MCP tool name', () => {
+    expect(ACP_AGENT_IDS).toContain('grok')
+    expect(effectiveRuntimeOf('grok', { runtime: 'grok' })).toBe('grok')
+    expect(runtimeForCatalogId('grok-acp')).toBe('grok')
+    const instructions = toolDiscoveryInstructions('grok', 'dshteam_0123456789abcdef')
+    expect(instructions).toContain('dshteam_0123456789abcdef__<tool>')
+    expect(instructions).toContain('never an unqualified tool name')
+    expect(toolDiscoveryInstructions(undefined, 'dshteam_0123456789abcdef')).not.toContain('Grok')
   })
 })

@@ -14,6 +14,7 @@ Install the CLI and any required ACP adapter. Sign in from a terminal. The plugi
 | CodeBuddy CLI (WorkBuddy Code CLI)                         | `codebuddy --acp`  | `codebuddy`                   |
 | OpenCode                                                   | `opencode acp`     | Configure your model provider |
 | [Antigravity CLI](https://antigravity.google/docs/cli/acp) | `agy acp`          | `agy acp --login`             |
+| Grok Build                                                 | `grok agent stdio` | `grok login`                  |
 | Claude Agent                                               | `claude-agent-acp` | `claude`                      |
 | Codex                                                      | `codex-acp`        | `codex login`                 |
 
@@ -29,6 +30,7 @@ WorkBuddy Code CLI shares the CodeBuddy CLI entry. Tencent provides separate int
 | CodeBuddy    | Reasoning options depend on the model. The adapter can reconnect to the original session after you stop a turn.                                 |
 | OpenCode     | Main sessions can switch models after identity and restore checks. Project tool grants use separate checks.                                     |
 | Antigravity  | Use local `agy acp`. The version and arguments for the independent Registry ACP server do not apply to this command.                            |
+| Grok Build   | Launched through Provider Hub's stdio proxy. Tool names carry the current random server prefix; direct allow rules are fixed at process launch. |
 
 Other entries use standard protocol capabilities. The bundled catalog may show a different version from your installed CLI. Check the command, login and executable path on the machine running DSH.
 

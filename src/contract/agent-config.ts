@@ -107,13 +107,13 @@ function shortSecretHash(value: string): string {
 // Runtime identities are shared; their trusted execution behavior stays host-side.
 
 /** Explicitly supported ACP backend identity bindings. */
-export type AcpAgentId = 'devin' | 'codex' | 'claude' | 'codebuddy' | 'antigravity'
+export type AcpAgentId = 'devin' | 'codex' | 'claude' | 'codebuddy' | 'antigravity' | 'grok'
 
 /** Read compatibility only: a retired binding remains unavailable until explicitly removed. */
 export type AcpConfiguredRuntime = AcpAgentId | 'kimi'
 
 /** 所有可显式绑定的合法 runtime（settings schema 使用）。 */
-export const ACP_AGENT_IDS: readonly AcpAgentId[] = ['devin', 'codex', 'claude', 'codebuddy', 'antigravity']
+export const ACP_AGENT_IDS: readonly AcpAgentId[] = ['devin', 'codex', 'claude', 'codebuddy', 'antigravity', 'grok']
 
 /** Profile-ID fallback predates explicit runtime bindings and is limited to the original supported IDs. */
 const LEGACY_RUNTIME_IDS: readonly AcpAgentId[] = ['devin', 'codex', 'claude']
@@ -124,6 +124,7 @@ const RUNTIME_REGISTRY_IDS: Readonly<Record<AcpAgentId, string>> = {
   claude: 'claude-acp',
   codebuddy: 'codebuddy-code',
   antigravity: 'antigravity-acp',
+  grok: 'grok-acp',
 }
 
 /** Explicit binding wins; only the original built-in profile IDs retain legacy fallback. */

@@ -77,7 +77,11 @@ function localCommand(command: string, os?: string) {
   return !/[\\/]/.test(command) || (absolutePath(command, os) && (!os || os === 'win32' || !command.includes('\\')))
 }
 
-export function customAccountProtocol(id: string, config: Omit<AcpAgentConfig, 'name'>, platform?: string) {
+export function customAccountProtocol(
+  id: string,
+  config: Omit<AcpAgentConfig, 'name'>,
+  platform?: string,
+): AcpAccountProvider | undefined {
   const runtime = effectiveRuntimeOf(id, config)
   if (!runtime || runtime === 'codebuddy' || !localCommand(config.command, platform)) return
   const file = config.command.split(/[\\/]/).at(-1)!.toLowerCase()
@@ -88,7 +92,8 @@ export function customAccountProtocol(id: string, config: Omit<AcpAgentConfig, '
   const binary = file.replace(/\.(cmd|exe)$/, '')
   if (reservedCommands.test(binary)) return
   if (runtime === 'devin') return isDevinAcpArgs(config.args) ? runtime : undefined
-  if (runtime === 'antigravity' ? agyArgs(config.args) : !config.args.length) return runtime
+  if (runtime === 'antigravity') return agyArgs(config.args) ? runtime : undefined
+  if ((runtime === 'codex' || runtime === 'claude') && !config.args.length) return runtime
 }
 
 /** Identify a usage provider. The Host also checks local execution and whether a click is required. */
