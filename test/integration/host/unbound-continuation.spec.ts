@@ -39,6 +39,9 @@ async function harness(
     usageByTurn?: readonly unknown[]
     /** Exercise the vendor-confirmed Antigravity projection without starting a child. */
     antigravity?: boolean
+    /** Exercise the measured Grok projection and native metadata without starting a child. */
+    grok?: boolean
+    metaByTurn?: readonly unknown[]
   } = {},
 ) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'acp-unbound-'))
@@ -59,7 +62,7 @@ async function harness(
   await ctx.plugin(AgentRegistry)
   await ctx.plugin(AgentLoop)
   await ctx.plugin(AcpSessionFacts)
-  const profileId = options.antigravity === true ? 'antigravity' : 'unbound'
+  const profileId = options.grok === true ? 'grok' : options.antigravity === true ? 'antigravity' : 'unbound'
   const routeId = `acp-${profileId}`
   installAcpBackendGuard(ctx, { sidecar, ownsProvider: (provider) => provider === routeId })
   const sessionId = SessionId('unbound-continuation')
@@ -68,11 +71,12 @@ async function harness(
   const adapter = new AcpProfileAdapter(
     profileId,
     () => ({
-      name: options.antigravity === true ? 'Antigravity' : 'Unbound',
+      name: options.grok === true ? 'Grok Build' : options.antigravity === true ? 'Antigravity' : 'Unbound',
       command: 'scripted-acp',
       args: [],
       env: {},
       ...(options.antigravity === true ? { runtime: 'antigravity' as const } : {}),
+      ...(options.grok === true ? { runtime: 'grok' as const } : {}),
     }),
     { ok: true, seam: undefined as never },
     (id) => acpSessionView(ctx, ctx.sessions.get(id as never)),
@@ -84,6 +88,7 @@ async function harness(
     () => ({ listModels: async () => [{ id: 'scripted', name: 'Scripted', provider: routeId }] }),
     () => ({
       acpSessionId: 'remote-session',
+      ...(options.grok === true ? { modelContextWindow: 256_000 } : {}),
       start: async () => {
         starts += 1
         if (options.failFirstStart === true && starts === 1) throw new Error('agent could not start')
@@ -99,9 +104,11 @@ async function harness(
           update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'agent answer' } },
         })
         const usage = options.usageByTurn?.[prompts.length - 1]
+        const meta = options.metaByTurn?.[prompts.length - 1]
         return {
           stopReason: 'end_turn',
           ...(usage === undefined ? {} : { usage }),
+          ...(meta === undefined ? {} : { _meta: meta }),
         } as never
       },
     }),
@@ -538,5 +545,135 @@ describe('Agent usage with the measured Antigravity accounting contract', () => 
       text: 'agent answer',
     })
     expect(h.lastTurnEnd()).toMatchObject({ data: { reason: { kind: 'completed' } } })
+  })
+})
+
+describe('Agent usage with the measured Grok Build accounting contract', () => {
+  const grokMeta = (usage: Record<string, unknown>) => ({ modelId: 'grok-4.7', usage })
+
+  it('projects inclusive raw input into disjoint cache buckets and a 256000 context window', async () => {
+    const h = await harness({
+      grok: true,
+      metaByTurn: [
+        grokMeta({
+          inputTokens: 18396,
+          outputTokens: 381,
+          cachedReadTokens: 1536,
+          cacheCreationTokens: 0,
+          reasoningTokens: 380,
+          totalTokens: 18777,
+        }),
+      ],
+    })
+    h.agent.followup(user('count'))
+    await h.agent.whenIdle()
+    const message = h.agent.session.snapshotEvents().find((event) => event.type === 'assistant/message')
+    expect(message?.type === 'assistant/message' ? message.data.usage : undefined).toEqual({
+      inputTokens: 16860,
+      outputTokens: 381,
+      cacheReadTokens: 1536,
+      cacheWriteTokens: 0,
+      reasoningTokens: 380,
+      totalTokens: 18777,
+    })
+    const chunks =
+      message?.type === 'assistant/message'
+        ? message.data.stream.flatMap((entry) => (entry.type === 'chunk' ? [entry.chunk] : []))
+        : []
+    expect(chunks.map((chunk) => chunk.type)).toEqual(['usage', 'finish'])
+    expect(h.agent.session.snapshotEvents().find((event) => event.type === 'request/context')).toMatchObject({
+      data: { contextWindow: 256000 },
+    })
+    expect(h.lastTurnEnd()).toMatchObject({ data: { reason: { kind: 'completed' } } })
+  })
+
+  it('accounts for a cache-hit follow-up independently without adding reasoning to output twice', async () => {
+    const h = await harness({
+      grok: true,
+      metaByTurn: [
+        grokMeta({
+          inputTokens: 18396,
+          outputTokens: 381,
+          cachedReadTokens: 1536,
+          cacheCreationTokens: 0,
+          reasoningTokens: 380,
+          totalTokens: 18777,
+        }),
+        grokMeta({
+          inputTokens: 18806,
+          outputTokens: 28,
+          cachedReadTokens: 18304,
+          cacheCreationTokens: 0,
+          reasoningTokens: 27,
+          totalTokens: 18834,
+        }),
+      ],
+    })
+    for (let turn = 1; turn <= 2; turn += 1) {
+      h.agent.followup(user('count'))
+      await vi.waitFor(() =>
+        expect(h.agent.session.snapshotEvents().filter((event) => event.type === 'turn/end')).toHaveLength(turn),
+      )
+      await h.agent.whenIdle()
+    }
+    const usages = h.agent.session
+      .snapshotEvents()
+      .flatMap((event) =>
+        event.type === 'assistant/message' && event.data.usage !== undefined ? [event.data.usage] : [],
+      )
+    expect(usages).toHaveLength(2)
+    expect(usages[0]).toMatchObject({ inputTokens: 16860, outputTokens: 381, cacheReadTokens: 1536 })
+    expect(usages[1]).toEqual({
+      inputTokens: 502,
+      outputTokens: 28,
+      cacheReadTokens: 18304,
+      cacheWriteTokens: 0,
+      reasoningTokens: 27,
+      totalTokens: 18834,
+    })
+  })
+
+  it.each([
+    ['negative input', { inputTokens: -1, outputTokens: 2, totalTokens: 1 }],
+    ['incomplete', { inputTokens: 1 }],
+    ['cache exceeds inclusive input', { inputTokens: 10, outputTokens: 2, cachedReadTokens: 11, totalTokens: 12 }],
+    ['wrong total', { inputTokens: 10, outputTokens: 2, cachedReadTokens: 4, totalTokens: 15 }],
+    [
+      'cache write without disambiguating total',
+      { inputTokens: 10, outputTokens: 2, cachedReadTokens: 4, cacheCreationTokens: 3 },
+    ],
+  ])('preserves the Grok reply without native usage for an inconsistent report (%s)', async (_name, usage) => {
+    const h = await harness({ grok: true, metaByTurn: [grokMeta(usage)] })
+    h.agent.followup(user('count'))
+    await h.agent.whenIdle()
+    const message = h.agent.session.snapshotEvents().find((event) => event.type === 'assistant/message')
+    expect(message?.type === 'assistant/message' ? message.data.usage : 'missing').toBeUndefined()
+    expect(message?.type === 'assistant/message' ? message.data.message.content : []).toContainEqual({
+      type: 'text',
+      text: 'agent answer',
+    })
+    expect(h.lastTurnEnd()).toMatchObject({ data: { reason: { kind: 'completed' } } })
+  })
+
+  it('ignores nested Grok-shaped metadata on an unverified runtime', async () => {
+    const h = await harness({
+      metaByTurn: [
+        grokMeta({
+          inputTokens: 10,
+          outputTokens: 2,
+          cachedReadTokens: 4,
+          cacheCreationTokens: 0,
+          totalTokens: 12,
+        }),
+      ],
+    })
+    h.agent.followup(user('count'))
+    await h.agent.whenIdle()
+    const message = h.agent.session.snapshotEvents().find((event) => event.type === 'assistant/message')
+    expect(message?.type === 'assistant/message' ? message.data.usage : 'missing').toBeUndefined()
+    expect(message?.type === 'assistant/message' ? message.data.message.content : []).toContainEqual({
+      type: 'text',
+      text: 'agent answer',
+    })
   })
 })

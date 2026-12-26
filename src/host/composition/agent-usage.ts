@@ -1,0 +1,126 @@
+import type { TokenUsage } from '@deepseek-ai/dsh-llm'
+
+/**
+ * ACP requires `PromptResponse.usage` to be per-prompt, but leaves cache
+ * inclusion and vendor metadata unspecified. Only interpret the wire shapes
+ * measured for each supported Agent Provider; never guess for another one.
+ */
+export function projectAcpTokenUsage(
+  runtime: string,
+  response: { readonly usage?: unknown; readonly _meta?: unknown },
+): TokenUsage | undefined {
+  if (runtime === 'antigravity') return projectAntigravityTokenUsage(response.usage)
+  if (runtime === 'grok') return projectGrokTokenUsage(response._meta)
+  return undefined
+}
+
+/**
+ * Antigravity 1.6.4 was measured on one synthetic session with two prompts:
+ * - prompt 1 (cold): input 11755, output 22, cacheRead 0, total 11777;
+ * - prompt 2 (cached): input 2298, output 21, cacheRead 9558,
+ *   thought 19, total 11877 = 2298 + 9558 + 21.
+ * The second response is disjoint and per-prompt, not cumulative with the
+ * first. outputTokens includes thoughtTokens, so reasoning is informational
+ * and never added to output a second time.
+ */
+export function projectAntigravityTokenUsage(usage: unknown): TokenUsage | undefined {
+  if (!record(usage)) return undefined
+  const inputTokens = nonNegativeInteger(usage['inputTokens'])
+  const outputTokens = nonNegativeInteger(usage['outputTokens'])
+  if (inputTokens === undefined || outputTokens === undefined) return undefined
+  const cacheReadTokens = optionalBucket(usage['cachedReadTokens'])
+  const cacheWriteTokens = optionalBucket(usage['cachedWriteTokens'])
+  const reasoningTokens = optionalBucket(usage['thoughtTokens'])
+  if (cacheReadTokens === null || cacheWriteTokens === null || reasoningTokens === null) return undefined
+  const componentTotal = inputTokens + outputTokens + (cacheReadTokens ?? 0) + (cacheWriteTokens ?? 0)
+  if (!Number.isSafeInteger(componentTotal)) return undefined
+  const reportedTotal = usage['totalTokens']
+  const totalTokens =
+    reportedTotal === undefined || reportedTotal === null ? componentTotal : nonNegativeInteger(reportedTotal)
+  if (totalTokens === undefined || totalTokens !== componentTotal) return undefined
+  return {
+    inputTokens,
+    outputTokens,
+    totalTokens,
+    ...(cacheReadTokens === undefined ? {} : { cacheReadTokens }),
+    ...(cacheWriteTokens === undefined ? {} : { cacheWriteTokens }),
+    ...(reasoningTokens === undefined ? {} : { reasoningTokens }),
+  }
+}
+
+/**
+ * Grok Build 1.0.116 ACP was measured on one synthetic session with two
+ * prompts. `PromptResponse.usage` was null and the counts arrived in
+ * `_meta.usage`:
+ * - prompt 1: input 18396, output 381, cacheRead 1536, cacheWrite 0,
+ *   reasoning 380, total 18777 = (18396 - 1536) + 1536 + 381;
+ * - prompt 2: input 18806, output 28, cacheRead 18304, cacheWrite 0,
+ *   reasoning 27, total 18834 = (18806 - 18304) + 18304 + 28.
+ * Raw inputTokens includes both cache buckets, so subtract them before
+ * exposing DSH's disjoint inputTokens. outputTokens includes reasoningTokens.
+ */
+export function projectGrokTokenUsage(meta: unknown): TokenUsage | undefined {
+  if (!record(meta)) return undefined
+  const usage = meta['usage']
+  if (!record(usage)) return undefined
+  const rawInput = nonNegativeInteger(usage['inputTokens'])
+  const outputTokens = nonNegativeInteger(usage['outputTokens'])
+  const cacheReadTokens = optionalBucket(usage['cachedReadTokens'])
+  const cacheWriteTokens = optionalBucket(usage['cacheCreationTokens'])
+  const reasoningTokens = optionalBucket(usage['reasoningTokens'])
+  if (
+    rawInput === undefined ||
+    outputTokens === undefined ||
+    cacheReadTokens === null ||
+    cacheWriteTokens === null ||
+    reasoningTokens === null
+  )
+    return undefined
+  const cacheRead = cacheReadTokens ?? 0
+  const cacheWrite = cacheWriteTokens ?? 0
+  const reportedTotal = usage['totalTokens']
+  const confirmedTotal =
+    reportedTotal === undefined || reportedTotal === null ? undefined : nonNegativeInteger(reportedTotal)
+  if (reportedTotal !== undefined && reportedTotal !== null && confirmedTotal === undefined) return undefined
+  // Measurement confirmed raw input includes cacheRead. With no cache writes,
+  // input + output is both the reported total and the DSH bucket sum. A future
+  // nonzero cache write can be inside or outside raw input; only accept it
+  // when the reported total identifies one of those two interpretations.
+  let inputTokens: number
+  let totalTokens: number
+  if (cacheWrite === 0) {
+    inputTokens = rawInput - cacheRead
+    totalTokens = inputTokens + cacheRead + outputTokens
+    if (!Number.isSafeInteger(totalTokens) || (confirmedTotal !== undefined && confirmedTotal !== totalTokens))
+      return undefined
+  } else {
+    if (confirmedTotal === undefined || !Number.isSafeInteger(rawInput + outputTokens)) return undefined
+    if (confirmedTotal === rawInput + outputTokens) inputTokens = rawInput - cacheRead - cacheWrite
+    else if (confirmedTotal === rawInput + cacheWrite + outputTokens) inputTokens = rawInput - cacheRead
+    else return undefined
+    totalTokens = confirmedTotal
+  }
+  if (inputTokens < 0 || !Number.isSafeInteger(totalTokens)) return undefined
+  return {
+    inputTokens,
+    outputTokens,
+    totalTokens,
+    ...(cacheReadTokens === undefined ? {} : { cacheReadTokens }),
+    ...(cacheWriteTokens === undefined ? {} : { cacheWriteTokens }),
+    ...(reasoningTokens === undefined ? {} : { reasoningTokens }),
+  }
+}
+
+function record(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function nonNegativeInteger(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined
+}
+
+/** `null`/`undefined` means an omitted bucket; `null` also flags invalid input. */
+function optionalBucket(value: unknown): number | undefined | null {
+  if (value === undefined || value === null) return undefined
+  return nonNegativeInteger(value) ?? null
+}

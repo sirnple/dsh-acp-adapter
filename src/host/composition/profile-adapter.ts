@@ -207,7 +207,7 @@ import { AcpSteeringRequestError, supportsFork } from '../../protocol/v1/connect
 import type { AcpSessionNotification } from '../../protocol/v1/types.ts'
 import type { AcpHistoryForkPoint } from '../../contract/fork-point.ts'
 import { ReplySegments } from './reply-segments.ts'
-import { projectAntigravityTokenUsage } from './antigravity-usage.ts'
+import { projectAcpTokenUsage } from './agent-usage.ts'
 import { AcpLocalSettlementError } from './local-settlement.ts'
 import type { AcpLocalSettlementStatus } from './local-settlement.ts'
 
@@ -320,6 +320,8 @@ export interface AcpProfileRuntime {
   readonly currentModeId?: string | undefined
   readonly modes?: acp.SessionModeState | undefined
   readonly contextUsage?: AcpRuntimeContextUsage | undefined
+  /** Capacity advertised by the vendor for the selected native model. */
+  readonly modelContextWindow?: number | undefined
   readonly historyForkPoint?: AcpHistoryForkPoint | undefined
   readCodexForkPrefix?: AcpSessionRuntime['readCodexForkPrefix']
   isHistoryForkPointAvailable?(point: AcpHistoryForkPoint): boolean
@@ -1654,6 +1656,7 @@ export class AcpProfileAdapter extends LlmAdapter {
       if (strict) throw new Error('ACP runtime changed before its terminal snapshot could be persisted')
       return
     }
+    this.models.observeContextWindow(`acp-${this.profileId}`, runtime.modelContextWindow)
     if (!strict) this.controlsChanged?.(sessionId)
     if (this.sidecar === undefined) {
       if (strict) throw new Error('ACP sidecar is unavailable for terminal snapshot persistence')
@@ -3864,14 +3867,11 @@ export class AcpProfileAdapter extends LlmAdapter {
                 await cancelledRuntimeRetirement
               })
             }
-            // ACP prompt usage has no cross-Agent accounting contract: another
-            // profile's counts may be cumulative or include cache in input.
-            // Only Antigravity's measured per-prompt, disjoint buckets are
-            // projected; all other profiles keep native accounting absent.
-            if (profileKind === 'antigravity') {
-              const usage = projectAntigravityTokenUsage(response.usage)
-              if (usage !== undefined) pushChunk({ type: 'usage', usage })
-            }
+            // ACP leaves cache inclusion and vendor metadata unspecified.
+            // Interpret only each supported provider's measured per-prompt
+            // shape; unknown or inconsistent counts keep native accounting absent.
+            const usage = projectAcpTokenUsage(profileKind, response)
+            if (usage !== undefined) pushChunk({ type: 'usage', usage })
             const cancelledModel =
               response.stopReason === 'cancelled' && runtime.cancelledSessionRefreshPending === true
             if (
@@ -5142,7 +5142,10 @@ export class AcpProfileAdapter extends LlmAdapter {
           return
         const kind = notification.update.sessionUpdate
         if (kind === 'usage_update') {
-          this.models.observeContextWindow(`acp-${this.profileId}`, runtime.contextUsage?.size)
+          this.models.observeContextWindow(
+            `acp-${this.profileId}`,
+            runtime.contextUsage?.size ?? runtime.modelContextWindow,
+          )
           void this.persistRuntimeSnapshot(sessionId, runtime)
         }
         if (kind === 'config_option_update' || kind === 'current_mode_update')

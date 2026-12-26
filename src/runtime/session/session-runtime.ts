@@ -45,7 +45,8 @@ import type { LiveDiagnosticTrace } from '../../contract/live-diagnostic-trace.t
 import { AcpClientError } from '../../protocol/v1/errors.ts'
 import { startPromptTrace, watchPromptCancellation } from './prompt-lifecycle.ts'
 import { generatedContextBlock, type AcpPromptProjection } from '../text-block-boundary.ts'
-import { ACP_CONFIG_IDENTIFIER_MAX } from '../../contract/config-options.ts'
+import { ACP_CONFIG_IDENTIFIER_MAX, acpSelectOption } from '../../contract/config-options.ts'
+import { readNativeModelContexts } from './model-context.ts'
 
 /** Deliberately protocol-local: runtime restoration does not own persistence. */
 export interface AcpRuntimeBindingRef {
@@ -398,6 +399,8 @@ export class AcpSessionRuntime {
   private currentMode: string | undefined
   private modeSnapshot: acp.SessionModeState | undefined
   private usageSnapshot: AcpRuntimeContextUsage | undefined
+  private readonly nativeModelContexts = new Map<string, number>()
+  private nativeCurrentModelId: string | undefined
   // Receipts are transport-local, including when resume returns the same ACP id.
   private modelProjection: { key: string; confirmed: boolean } | undefined
   // null confirms an absent bridge. A resumed/forked Agent may remember an older one.
@@ -509,6 +512,11 @@ export class AcpSessionRuntime {
   /** ACP context occupancy/cumulative cost; intentionally not DSH TokenUsage. */
   get contextUsage(): AcpRuntimeContextUsage | undefined {
     return this.usageSnapshot
+  }
+  /** Capacity advertised by the vendor for the current native model, when present. */
+  get modelContextWindow(): number | undefined {
+    const selected = acpSelectOption(this.configSnapshot, 'model')?.currentValue ?? this.nativeCurrentModelId
+    return selected === undefined ? undefined : this.nativeModelContexts.get(selected)
   }
   get lastRestoreRefreshedCancelledSession(): boolean {
     return this.lastRestoreRefreshedCancelledSessionValue
@@ -846,6 +854,8 @@ export class AcpSessionRuntime {
       this.configSnapshot = undefined
       this.modeSnapshot = undefined
       this.currentMode = undefined
+      this.nativeModelContexts.clear()
+      this.nativeCurrentModelId = undefined
     }
     try {
       beforeRestore?.()
@@ -1447,6 +1457,8 @@ export class AcpSessionRuntime {
         this.currentMode = undefined
         this.modeSnapshot = undefined
         this.usageSnapshot = undefined
+        this.nativeModelContexts.clear()
+        this.nativeCurrentModelId = undefined
       }
     }
     if (this.connectionAbort === connectionAbort) this.connectionAbort = undefined
@@ -1495,7 +1507,9 @@ export class AcpSessionRuntime {
   }
 
   /** An Agent may announce controls before new, load, resume or fork returns the session it owns. */
-  private async receiveSession<T extends Pick<acp.NewSessionResponse, 'modes' | 'configOptions'>>(
+  private async receiveSession<
+    T extends Pick<acp.NewSessionResponse, 'modes' | 'configOptions'> & { readonly models?: unknown },
+  >(
     connection: AcpClientConnection,
     request: () => Promise<T>,
     identify: (response: T) => string,
@@ -1830,6 +1844,7 @@ export class AcpSessionRuntime {
   private applySessionSnapshot(snapshot: {
     readonly configOptions?: readonly acp.SessionConfigOption[] | null
     readonly modes?: acp.SessionModeState | null
+    readonly models?: unknown
   }): void {
     if (snapshot.configOptions !== undefined && snapshot.configOptions !== null)
       this.configSnapshot = acpConfigOptionsSnapshot(snapshot.configOptions)
@@ -1839,6 +1854,14 @@ export class AcpSessionRuntime {
     ) {
       this.currentMode = snapshot.modes.currentModeId
       this.modeSnapshot = structuredClone(snapshot.modes)
+    }
+    if (snapshot.models !== undefined) {
+      const metadata = readNativeModelContexts(snapshot.models)
+      this.nativeModelContexts.clear()
+      this.nativeCurrentModelId = metadata?.currentModelId
+      if (metadata !== undefined) {
+        for (const [id, window] of metadata.windows) this.nativeModelContexts.set(id, window)
+      }
     }
   }
 

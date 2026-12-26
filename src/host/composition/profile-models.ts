@@ -120,7 +120,7 @@ export function createNativeProfileProbe(
 export class ProfileModelCatalog {
   private probeGeneration: ProfileGeneration | undefined
   private readonly discoveryListeners = new Set<() => void>()
-  /** Capacity most recently asserted by a live Agent through usage_update.size. */
+  /** Capacity most recently asserted by native model metadata or usage_update.size. */
   private readonly observedContextWindows = new Map<string, number>()
   constructor(
     private readonly profileId: string,
@@ -152,9 +152,8 @@ export class ProfileModelCatalog {
   }
 
   /**
-   * Keep model context metadata aligned with the Agent's own occupancy report.
-   * ACP exposes no static per-model window in its probe, so a live
-   * usage_update.size is the authoritative capability for later resolutions.
+   * Keep model context metadata aligned with the active native model. Sources
+   * are vendor model metadata on new/resume or a live usage_update.size.
    */
   observeContextWindow(provider: string, size: number | undefined): void {
     if (size === undefined || !Number.isSafeInteger(size) || size <= 0) return
@@ -271,11 +270,15 @@ export class ProfileModelCatalog {
   private contextWindowFor(provider: string, config: AcpStubAgentConfig): number | undefined {
     const observed = this.observedContextWindows.get(provider)
     if (observed !== undefined) return observed
-    // Antigravity ACP reports no catalogue capacity in session/new. Its 1.6.4
-    // runtime reports size=1048576 on every usage_update, including the first
-    // prompt of a cold session; use that confirmed value before the first
-    // report arrives so the initial request/context already has a denominator.
-    return effectiveRuntimeOf(this.profileId, config) === 'antigravity' ? 1_048_576 : undefined
+    // Provide the measured capacity before the first request/context is
+    // recorded, while runtime metadata can replace it for a different model.
+    // Antigravity 1.6.4 reports size=1048576 on every usage_update (including
+    // the first cold prompt). Grok 1.0.116 reports totalContextTokens=256000
+    // for every model in session/new and session/resume.
+    const runtime = effectiveRuntimeOf(this.profileId, config)
+    if (runtime === 'antigravity') return 1_048_576
+    if (runtime === 'grok') return 256_000
+    return undefined
   }
 }
 

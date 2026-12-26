@@ -26,6 +26,7 @@ async function fixture(
   responseConfig: 'code' | 'empty' | 'omitted' = 'code',
   responseMode: 'code' | 'null' | 'omitted' = 'code',
   diagnosticTrace?: LiveDiagnosticTrace,
+  responseModels: 'none' | 'grok' = 'none',
 ) {
   const script = `
     const send = value => process.stdout.write(JSON.stringify(value)+'\\n');
@@ -47,11 +48,14 @@ async function fixture(
           update('parent',{sessionUpdate:'config_option_update',configOptions:option('plan')});
           update('parent',{sessionUpdate:'current_mode_update',currentModeId:'plan'});
         }
-        const result={sessionId:'parent',${responseConfig === 'omitted' ? '' : `configOptions:${responseConfig === 'empty' ? '[]' : "option('code')"},`}${responseMode === 'omitted' ? '' : `modes:${responseMode === 'null' ? 'null' : "{currentModeId:'code',availableModes:[{id:'code',name:'Code'},{id:'plan',name:'Plan'}]}"}`}};
+        const result={sessionId:'parent',${responseConfig === 'omitted' ? '' : `configOptions:${responseConfig === 'empty' ? '[]' : "option('code')"},`}${responseMode === 'omitted' ? '' : `modes:${responseMode === 'null' ? 'null' : "{currentModeId:'code',availableModes:[{id:'code',name:'Code'},{id:'plan',name:'Plan'}]}"}`}${responseModels === 'grok' ? ",models:{currentModelId:'grok-a',availableModels:[{modelId:'grok-a',_meta:{totalContextTokens:256000}},{modelId:'grok-b',_meta:{totalContextTokens:500000}}]}" : ''}};
         reply(result);
       }
       if(r.method==='session/set_config_option' || r.method==='session/set_mode') {
-        writing=true; setTimeout(()=>{writing=false; reply(r.method==='session/set_config_option'?{configOptions:option('plan')}:{})},80);
+        const modelOptions = r.method==='session/set_config_option' && r.params.configId==='model'
+          ? [{id:'model',name:'Model',type:'select',category:'model',currentValue:r.params.value,options:[{value:'grok-a',name:'A'},{value:'grok-b',name:'B'}]}]
+          : undefined;
+        writing=true; setTimeout(()=>{writing=false; reply(r.method==='session/set_config_option'?{configOptions:modelOptions ?? option('plan')}:{})},80);
       }
       if(r.method==='_session/steering') {
         if (!finishHeld) return reply({outcome:'promptRequired'});
@@ -506,4 +510,22 @@ it('keeps the injected projection when the original prompt completes after the s
   expect(heard.at(-1)).toContain('CONTEXT_B')
   await send('follow up', 'CONTEXT_B')
   expect(heard.at(-1)).toBe('follow up')
+})
+
+it('follows native per-model context metadata after a confirmed model selection', async () => {
+  const runtime = await fixture(false, undefined, undefined, false, 'none', 'code', 'code', undefined, 'grok')
+  expect(runtime.modelContextWindow).toBe(256_000)
+  await runtime.setConfigOption('model', 'grok-b')
+  expect(runtime.configOptions).toContainEqual(
+    expect.objectContaining({ id: 'model', category: 'model', currentValue: 'grok-b' }),
+  )
+  expect(runtime.modelContextWindow).toBe(500_000)
+  await runtime.setConfigOption('model', 'grok-a')
+  expect(runtime.modelContextWindow).toBe(256_000)
+})
+
+it('leaves native model context unknown when the Agent advertises no capacity metadata', async () => {
+  const runtime = await fixture()
+  expect(runtime.modelContextWindow).toBeUndefined()
+  expect(runtime.contextUsage).toBeUndefined()
 })

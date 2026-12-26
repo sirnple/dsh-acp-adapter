@@ -19,6 +19,13 @@ Choosing a model explicitly in a main chat can update the DSH global default and
 
 Agent session settings confirmed in DSH (mode, model, thinking level, and boolean or other select options advertised by the Agent) are stored per DSH session in the local sidecar. The adapter reapplies them on every start, restore, and send. When the external Agent saved a different value, DSH's value wins. If a saved value is no longer supported, the send fails before dispatch instead of continuing with a different value.
 
+DSH native reply usage has a separate measured adapter for each Agent Provider currently offered by Provider Hub:
+
+- **Antigravity 1.6.4**: reads disjoint per-prompt `result.usage` buckets, including cache reads and writes separately. `thoughtTokens` is informational reasoning detail and is not added to output again. Context capacity is `1048576`, as reported by the Agent from the first turn.
+- **Grok Build 1.0.116**: reads `result._meta.usage` (in this version `result.usage` is `null`). Measured raw `inputTokens` includes cached reads, so the adapter subtracts them for DSH's uncached input and records cache separately. Both measured turns reported zero cache writes; a future nonzero write is subtracted only when the vendor's reported total identifies its accounting. `reasoningTokens` is already inside `outputTokens` and is not added again. DSH derives TPS from these output tokens and reply timing. Capacity comes from the current model's `totalContextTokens` in the `session/new` or `session/resume` metadata; all four measured models reported `256000`.
+
+Missing, negative, fractional, cache-over-input, or inconsistent counts still show the reply but publish no unreliable token number. Other ACP runtimes do not inherit either measured format.
+
 **Default reasoning effort** · After checking the connection, open **Manage → Edit → Default reasoning effort**. Choose an effort for this Agent, then add model-specific choices as needed. For example, choose Medium for the Agent and Low for one model. **Reset defaults** clears both when you save.
 
 An explicit choice in the conversation takes priority. When switching to a named model, DSH tries its saved effort, then the Agent preference, then the value reported by the Agent. It skips unsupported levels. Models without a separate effort control are unaffected.
