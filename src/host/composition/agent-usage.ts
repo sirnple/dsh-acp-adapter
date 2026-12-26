@@ -8,8 +8,9 @@ import type { TokenUsage } from '@deepseek-ai/dsh-llm'
 export function projectAcpTokenUsage(
   runtime: string,
   response: { readonly usage?: unknown; readonly _meta?: unknown },
+  contextUsage?: { readonly used: number },
 ): TokenUsage | undefined {
-  if (runtime === 'antigravity') return projectAntigravityTokenUsage(response.usage)
+  if (runtime === 'antigravity') return projectAntigravityTokenUsage(response.usage, contextUsage?.used)
   if (runtime === 'grok') return projectGrokTokenUsage(response._meta)
   return undefined
 }
@@ -22,8 +23,15 @@ export function projectAcpTokenUsage(
  * The second response is disjoint and per-prompt, not cumulative with the
  * first. outputTokens includes thoughtTokens, so reasoning is informational
  * and never added to output a second time.
+ *
+ * A single ACP prompt can run many internal model calls. The response usage
+ * then sums those calls and can exceed the model window, so it is not the
+ * context occupancy of the next request. When this prompt delivered a vendor
+ * `usage_update`, that prompt-side `used` value is the authoritative context
+ * size. Keep the response output count and replace the aggregated prompt
+ * buckets with `used`; an absent or invalid update retains the raw mapping.
  */
-export function projectAntigravityTokenUsage(usage: unknown): TokenUsage | undefined {
+export function projectAntigravityTokenUsage(usage: unknown, contextUsed?: number): TokenUsage | undefined {
   if (!record(usage)) return undefined
   const inputTokens = nonNegativeInteger(usage['inputTokens'])
   const outputTokens = nonNegativeInteger(usage['outputTokens'])
@@ -38,6 +46,17 @@ export function projectAntigravityTokenUsage(usage: unknown): TokenUsage | undef
   const totalTokens =
     reportedTotal === undefined || reportedTotal === null ? componentTotal : nonNegativeInteger(reportedTotal)
   if (totalTokens === undefined || totalTokens !== componentTotal) return undefined
+  const authoritativeContext = nonNegativeInteger(contextUsed)
+  if (authoritativeContext !== undefined) {
+    const total = authoritativeContext + outputTokens
+    if (!Number.isSafeInteger(total)) return undefined
+    return {
+      inputTokens: authoritativeContext,
+      outputTokens,
+      totalTokens: total,
+      ...(reasoningTokens === undefined ? {} : { reasoningTokens }),
+    }
+  }
   return {
     inputTokens,
     outputTokens,

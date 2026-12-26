@@ -3425,6 +3425,9 @@ export class AcpProfileAdapter extends LlmAdapter {
         } catch {
           // Foreground dispatch can proceed while optional Host presentation services are unavailable.
         }
+        // usage_update replaces the snapshot object. Record the previous one so a
+        // restored session never attributes an earlier prompt's occupancy to this prompt.
+        const contextUsageBeforePrompt = runtime.contextUsage
         const promptResult = runtime.prompt(
           prompt,
           activities.onUpdate,
@@ -3875,7 +3878,12 @@ export class AcpProfileAdapter extends LlmAdapter {
               })
             }
             // Only the measured provider formats have a token-accounting contract.
-            const usage = projectAcpTokenUsage(profileKind, response)
+            const contextUsageAfterPrompt = runtime.contextUsage
+            const promptContextUsage =
+              contextUsageAfterPrompt !== undefined && contextUsageAfterPrompt !== contextUsageBeforePrompt
+                ? contextUsageAfterPrompt
+                : undefined
+            const usage = projectAcpTokenUsage(profileKind, response, promptContextUsage)
             if (usage !== undefined) pushChunk({ type: 'usage', usage })
             const cancelledModel =
               response.stopReason === 'cancelled' && runtime.cancelledSessionRefreshPending === true

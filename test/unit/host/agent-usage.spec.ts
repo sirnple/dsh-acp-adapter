@@ -149,6 +149,35 @@ it('keeps Antigravity disjoint mapping through the shared dispatcher', () => {
   ).toMatchObject({ inputTokens: 2298, outputTokens: 21, cacheReadTokens: 9558, totalTokens: 11877 })
 })
 
+it('projects Antigravity context occupancy from this prompt usage_update instead of aggregated call usage', () => {
+  expect(
+    projectAcpTokenUsage(
+      'antigravity',
+      {
+        usage: {
+          inputTokens: 663759,
+          outputTokens: 9244,
+          cachedReadTokens: 989587,
+          cachedWriteTokens: 0,
+          thoughtTokens: 3984,
+          totalTokens: 1662590,
+        },
+      },
+      { used: 263859 },
+    ),
+  ).toEqual({ inputTokens: 263859, outputTokens: 9244, totalTokens: 273103, reasoningTokens: 3984 })
+})
+
+it('keeps raw Antigravity usage when the prompt reported no usable context occupancy', () => {
+  const response = { usage: { inputTokens: 2298, outputTokens: 21, cachedReadTokens: 9558, totalTokens: 11877 } }
+  expect(projectAcpTokenUsage('antigravity', response, { used: -1 })).toMatchObject({
+    inputTokens: 2298,
+    cacheReadTokens: 9558,
+    totalTokens: 11877,
+  })
+  expect(projectAcpTokenUsage('antigravity', response, { used: 1.5 })).toMatchObject({ inputTokens: 2298 })
+})
+
 it('does not treat an unknown runtime or unmetered response as native accounting', () => {
   expect(
     projectAcpTokenUsage('unknown', { usage: { inputTokens: 1, outputTokens: 2, totalTokens: 3 } }),
