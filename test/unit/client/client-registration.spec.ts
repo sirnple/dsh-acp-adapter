@@ -172,6 +172,51 @@ describe('client contribution', () => {
     // still register once; only Team management follows that optional surface.
     expect(injections.filter((entry) => (entry as { id?: string }).id === 'acp-team-approvals')).toHaveLength(1)
     expect(injections).not.toContainEqual(expect.objectContaining({ id: 'acp-team-management' }))
+    const composerPriorities = slotEntries
+      .get('conversation.composer')
+      ?.map((entry) => (entry as { priority?: number }).priority)
+      .filter((priority) => priority !== undefined)
+    expect(composerPriorities).toEqual([-1, 0])
+    const binaryApproval = slotEntries
+      .get('conversation.composer')
+      ?.find((entry) => (entry as { priority?: number }).priority === 0) as
+      { select(owner: { pendingInteraction: unknown }): unknown } | undefined
+    expect(binaryApproval).toBeDefined()
+    const structuredPending = {
+      kind: 'approval',
+      key: 'approval:42',
+      toolName: 'run_command',
+      callId: 'call-42',
+      displayReason: {
+        en: 'Run command\nCommand: echo hi\nChoosing Reject cancels this request.',
+        zh: '运行命令\n命令: echo hi\n选择「拒绝」会取消本次请求。',
+      },
+      answerable: true,
+      answer: async () => undefined,
+    }
+    expect(binaryApproval!.select({ pendingInteraction: structuredPending })).toBe(structuredPending)
+    expect(
+      binaryApproval!.select({
+        pendingInteraction: {
+          kind: 'approval',
+          key: 'approval:native-1',
+          toolName: 'bash',
+          answerable: true,
+          answer: async () => undefined,
+        },
+      }),
+    ).toBeNull()
+    expect(
+      binaryApproval!.select({
+        pendingInteraction: {
+          ...structuredPending,
+          key: 'approval:plain',
+          displayReason: { en: 'Run command?', zh: '运行命令？' },
+        },
+      }),
+    ).toBeNull()
+    expect(binaryApproval!.select({ pendingInteraction: { kind: 'question' } })).toBeNull()
+    expect(slotEntries.has('conversation.approval.detail')).toBe(false)
     expect(slotEntries.get('shell.overlay')).toEqual([
       { name: 'shell.overlay', id: 'third-party-overlay' },
       expect.objectContaining({ id: 'dsh-acp-native-fork-recovery' }),

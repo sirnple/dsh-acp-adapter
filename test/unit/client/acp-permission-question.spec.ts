@@ -4,7 +4,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 const stateUpdates = vi.hoisted(() => ({
   hookIndex: 0,
   values: [] as { slot: number; value: unknown }[],
-  effects: [] as (() => void)[],
+  effects: [] as (() => unknown)[],
 }))
 const nativeViews = vi.hoisted(() => ({
   disclosures: [] as Record<string, unknown>[],
@@ -19,7 +19,7 @@ vi.mock('react', () => ({
       ...(children.length === 0 ? {} : { children: children.length === 1 ? children[0] : children }),
     },
   }),
-  useEffect: (effect: () => void) => stateUpdates.effects.push(effect),
+  useEffect: (effect: () => unknown) => stateUpdates.effects.push(effect),
   useRef: (current: unknown) => ({ current }),
   useState: (initial: unknown) => {
     const slot = stateUpdates.hookIndex++
@@ -52,6 +52,7 @@ import {
   createAcpPermissionQuestionStore,
   resolveNativeApprovalCard,
 } from '../../../src/client/ui/acp-permission-question.ts'
+import { acpApprovalDetailStore } from '../../../src/client/ui/acp-approval-detail-store.ts'
 
 function candidate(id: string, overrides: Record<string, unknown> = {}) {
   return {
@@ -141,6 +142,8 @@ type NativeCardProps = {
   requestKey: string
   title: string
   description?: string
+  warning?: { label: string; title: string; detail: string }
+  callId?: string
   canAnswer: () => boolean
   onAllow: () => Promise<void>
   onReject: () => Promise<void>
@@ -181,13 +184,10 @@ function approvalCandidate(question: Record<string, unknown>) {
 }
 
 function installApprovalFactory() {
-  return vi.fn(
-    (
-      _slot: string,
-      _cardProps: NativeCardProps,
-      slotOptions: { fallback: unknown },
-    ) => ({ type: 'slot', props: { fallback: slotOptions.fallback } }),
-  )
+  return vi.fn((_slot: string, _cardProps: NativeCardProps, slotOptions: { fallback: unknown }) => ({
+    type: 'slot',
+    props: { fallback: slotOptions.fallback },
+  }))
 }
 
 function firstFactoryCall(factory: ReturnType<typeof installApprovalFactory>) {
@@ -556,6 +556,228 @@ it('submits stable labels from native approval card callbacks and clears the Hos
   }
 })
 
+const structuredApprovalEn = [
+  'Run Antigravity command',
+  'Command: git push origin v0.4.3',
+  'Working directory: /workspace/repo',
+  'Wait before backgrounding: 5000 ms',
+  'Input: {',
+  '  "BypassSandbox": true,',
+  '  "toolSummary": "Push v0.4.3 tag"',
+  '}',
+].join('\n')
+const structuredApprovalZh = [
+  '运行 Antigravity 命令',
+  '命令: git push origin v0.4.3',
+  '工作目录: /workspace/repo',
+  '转入后台前等待: 5000 毫秒',
+  '输入: {',
+  '  "BypassSandbox": true,',
+  '  "toolSummary": "Push v0.4.3 tag"',
+  '}',
+].join('\n')
+
+it.each([
+  {
+    language: 'en' as const,
+    question: approvalQuestion({ question: structuredApprovalEn }),
+    title: 'Run command · Push v0.4.3 tag',
+    warningLabel: 'Outside sandbox',
+    directoryLabel: 'Working directory',
+    waitLabel: 'Wait before backgrounding',
+    scopeLabel: 'Remember scope',
+    scopeValue: 'Allow: Always allow',
+  },
+  {
+    language: 'zh' as const,
+    question: approvalQuestion({
+      question: structuredApprovalZh,
+      header: '授权请求',
+      acpTranslation: { language: 'zh', header: '授权请求', question: structuredApprovalZh },
+    }),
+    title: '执行命令 · Push v0.4.3 tag',
+    warningLabel: '沙箱外执行',
+    directoryLabel: '工作目录',
+    waitLabel: '转入后台前等待',
+    scopeLabel: '记住范围',
+    scopeValue: '允许：持续允许',
+  },
+])(
+  'routes a structured multi-option native card with warning and structured detail ($language)',
+  ({ language, question, title, warningLabel, directoryLabel, waitLabel, scopeLabel, scopeValue }) => {
+    const pending = approvalCandidate(question)
+    const renderFactorySlot = installApprovalFactory()
+    const card = resolveNativeApprovalCard(question as never, language)
+    expect(card).toMatchObject({
+      title,
+      warning: { label: warningLabel },
+      detail: {
+        command: 'git push origin v0.4.3',
+        fields: expect.arrayContaining([
+          { label: directoryLabel, value: '/workspace/repo', code: true },
+          { label: waitLabel, value: language === 'zh' ? '5000 毫秒' : '5000 ms' },
+          { label: 'BypassSandbox', value: 'true', tone: 'warning' },
+          { label: scopeLabel, value: scopeValue },
+        ]),
+      },
+    })
+    expect(card?.description).toBeUndefined()
+    expect(card?.detail?.fields.at(-1)).toEqual({ label: scopeLabel, value: scopeValue })
+    const view = renderQuestion(pending, undefined, undefined, language, renderFactorySlot)
+    expect(renderFactorySlot).toHaveBeenCalledOnce()
+    const [slot, cardProps, slotOptions] = firstFactoryCall(renderFactorySlot)
+    expect(slot).toBe('conversation.approval.card')
+    expect(cardProps).toMatchObject({
+      requestKey: question.id,
+      title,
+      warning: { label: warningLabel },
+      callId: question.id,
+    })
+    expect(cardProps.description).toBeUndefined()
+    expect(cardProps.warning!.title.length).toBeGreaterThan(0)
+    expect(cardProps.warning!.detail).toContain('BypassSandbox')
+    expect(cardProps.canAnswer()).toBe(true)
+    expect(acpApprovalDetailStore.get(question.id)).toMatchObject({
+      command: 'git push origin v0.4.3',
+      fields: expect.arrayContaining([
+        { label: directoryLabel, value: '/workspace/repo', code: true },
+        { label: 'BypassSandbox', value: 'true', tone: 'warning' },
+        { label: scopeLabel, value: scopeValue },
+      ]),
+    })
+    expect(acpApprovalDetailStore.get(question.id)?.fields.at(-1)).toEqual({ label: scopeLabel, value: scopeValue })
+    expect(slotOptions.fallback).toBeDefined()
+    expect(view.tree).toEqual({ type: 'slot', props: { fallback: slotOptions.fallback } })
+    expect(stateUpdates.effects).toHaveLength(2)
+    const cleanup = stateUpdates.effects[0]!() as () => void
+    expect(stateUpdates.effects[1]!()).toBeUndefined()
+    cleanup()
+    expect(acpApprovalDetailStore.get(question.id)).toBeUndefined()
+  },
+)
+
+const grokCommand = 'node -v & npm -v & where.exe opencode'
+const grokAllowAlways = "Yes, and don't ask again for bash commands"
+const grokRejectAlways = "No, and don't ask again for this command"
+const grokRememberNote = {
+  en: `Remember my choice: ${grokAllowAlways} / Reject: ${grokRejectAlways}`,
+  zh: `记住我的选择：${grokAllowAlways}；拒绝时：${grokRejectAlways}`,
+} as const
+const grokQuestionText = [
+  `Execute \`${grokCommand}\``,
+  `Command: ${grokCommand}`,
+  'Check Node, npm, and OpenCode',
+].join('\n')
+
+it.each([
+  {
+    language: 'en' as const,
+    title: `Execute \`${grokCommand}\` · Check Node, npm, and OpenCode`,
+    scopeLabel: 'Remember scope',
+    scopeValue: `Allow: ${grokAllowAlways}; Reject: ${grokRejectAlways}`,
+  },
+  {
+    language: 'zh' as const,
+    title: `Execute \`${grokCommand}\` · Check Node, npm, and OpenCode`,
+    scopeLabel: '记住范围',
+    scopeValue: '允许：不再询问 Bash 命令；拒绝：不再允许此命令',
+  },
+])(
+  'renders the Grok Bash approval without a duplicated subtitle and places the remember scope last ($language)',
+  ({ language, title, scopeLabel, scopeValue }) => {
+    const question = approvalQuestion({
+      question: grokQuestionText,
+      options: [
+        { label: 'Allow once' },
+        { label: grokAllowAlways },
+        { label: 'Reject once' },
+        { label: grokRejectAlways },
+      ],
+      acpApprovalCard: approvalSpec({
+        remember: { allow: grokAllowAlways, reject: grokRejectAlways },
+        rememberNote: grokRememberNote,
+      }),
+      ...(language === 'zh'
+        ? { acpTranslation: { language: 'zh', header: '授权请求', question: grokQuestionText } }
+        : {}),
+    })
+    const pending = approvalCandidate(question)
+    const renderFactorySlot = installApprovalFactory()
+    const view = renderQuestion(pending, undefined, undefined, language, renderFactorySlot)
+    const card = resolveNativeApprovalCard(question as never, language)
+    expect(card?.title).toBe(title)
+    expect(card?.description).toBeUndefined()
+    expect(card?.detail?.command).toBe(grokCommand)
+    expect(card?.detail?.fields.at(-1)).toEqual({ label: scopeLabel, value: scopeValue })
+    expect(renderFactorySlot).toHaveBeenCalledOnce()
+    const [, cardProps, slotOptions] = firstFactoryCall(renderFactorySlot)
+    expect(cardProps.title).toBe(title)
+    expect(cardProps.description).toBeUndefined()
+    expect(acpApprovalDetailStore.get(question.id)?.fields.at(-1)).toEqual({ label: scopeLabel, value: scopeValue })
+    expect(view.tree).toEqual({ type: 'slot', props: { fallback: slotOptions.fallback } })
+  },
+)
+
+it('keeps rememberNote in the top description for a non-structured fallback approval', () => {
+  const question = approvalQuestion({
+    question: 'Run command?',
+    options: [{ label: 'Allow once' }, { label: 'Always allow' }, { label: 'Reject once' }],
+    acpApprovalCard: approvalSpec({ rememberNote: approvalNote }),
+  })
+  const card = resolveNativeApprovalCard(question as never, 'en')
+  expect(card?.title).toBe('Run command?')
+  expect(card?.description).toBe(approvalNote.en)
+  expect(card?.detail).toBeUndefined()
+})
+
+it('does not notify subscribers during repeated renders of the same structured question and commits changed content once', () => {
+  const question = approvalQuestion({ question: structuredApprovalEn })
+  const pending = approvalCandidate(question)
+  const renderFactorySlot = installApprovalFactory()
+  const listener = vi.fn()
+  const unsubscribe = acpApprovalDetailStore.subscribe(listener)
+  renderQuestion(pending, undefined, undefined, 'en', renderFactorySlot)
+  expect(listener).not.toHaveBeenCalled()
+  const original = acpApprovalDetailStore.get(question.id)
+  expect(original).toMatchObject({
+    command: 'git push origin v0.4.3',
+    fields: expect.any(Array),
+  })
+  expect(stateUpdates.effects).toHaveLength(2)
+  const cleanup = stateUpdates.effects[0]!() as () => void
+  stateUpdates.effects[1]!()
+  expect(listener).not.toHaveBeenCalled()
+
+  stateUpdates.effects.length = 0
+  renderQuestion(pending, undefined, undefined, 'en', renderFactorySlot)
+  expect(listener).not.toHaveBeenCalled()
+  expect(acpApprovalDetailStore.get(question.id)).toBe(original)
+  expect(stateUpdates.effects).toHaveLength(2)
+  stateUpdates.effects[1]!()
+  expect(listener).not.toHaveBeenCalled()
+  expect(acpApprovalDetailStore.get(question.id)).toBe(original)
+
+  stateUpdates.effects.length = 0
+  const changedQuestion = {
+    ...question,
+    question: structuredApprovalEn.replace('git push origin v0.4.3', 'git push origin v0.4.4'),
+  }
+  const changedPending = approvalCandidate(changedQuestion)
+  renderQuestion(changedPending, undefined, undefined, 'en', renderFactorySlot)
+  expect(listener).not.toHaveBeenCalled()
+  expect(acpApprovalDetailStore.get(question.id)?.command).toBe('git push origin v0.4.4')
+  expect(stateUpdates.effects).toHaveLength(2)
+  stateUpdates.effects[1]!()
+  expect(listener).toHaveBeenCalledTimes(1)
+  stateUpdates.effects[1]!()
+  expect(listener).toHaveBeenCalledTimes(1)
+
+  cleanup()
+  expect(acpApprovalDetailStore.get(question.id)).toBeUndefined()
+  expect(listener).toHaveBeenCalledTimes(2)
+  unsubscribe()
+})
+
 it('dismisses instead of answering when the native card omits reject and clears the Host question', async () => {
   const question = approvalQuestion({
     options: [{ label: 'Allow once' }, { label: 'Always allow' }],
@@ -603,9 +825,7 @@ it.each(['allow', 'reject', 'remember.allow', 'remember.reject'] as const)(
     expect(renderFactorySlot).not.toHaveBeenCalled()
     const rendered = buttons(tree)
     expect(
-      rendered
-        .filter((button) => button.props.role === 'radio')
-        .map((button) => button.props['aria-label']),
+      rendered.filter((button) => button.props.role === 'radio').map((button) => button.props['aria-label']),
     ).toEqual(['Allow once', 'Always allow', 'Reject once'])
     expect(rendered.find((button) => button.text === 'acpQuestionSubmit')).toBeDefined()
   },
@@ -616,9 +836,7 @@ it('renders PermissionQuestionSurface fallback when renderFactorySlot is not pro
   const tree = renderQuestion(pending).tree
   const rendered = buttons(tree)
   expect(
-    rendered
-      .filter((button) => button.props.role === 'radio')
-      .map((button) => button.props['aria-label']),
+    rendered.filter((button) => button.props.role === 'radio').map((button) => button.props['aria-label']),
   ).toEqual(['Allow once', 'Always allow', 'Reject once'])
   expect(rendered.find((button) => button.text === 'acpQuestionSubmit')).toBeDefined()
 })
@@ -636,9 +854,7 @@ it('renders PermissionQuestionSurface fallback without invoking the factory when
   expect(renderFactorySlot).not.toHaveBeenCalled()
   const rendered = buttons(tree)
   expect(
-    rendered
-      .filter((button) => button.props.role === 'radio')
-      .map((button) => button.props['aria-label']),
+    rendered.filter((button) => button.props.role === 'radio').map((button) => button.props['aria-label']),
   ).toEqual(['Allow once', 'Always allow', 'Reject once'])
   expect(rendered.find((button) => button.text === 'acpQuestionSubmit')).toBeDefined()
 })

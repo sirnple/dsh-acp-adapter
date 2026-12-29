@@ -7,24 +7,18 @@ import {
   MarkdownText,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { defineStore, type EngineStoreHandle } from '@deepseek-ai/dsh-client-store'
-import type {
-  PropsLocale,
-  PropsRuntime,
-  PropsStore,
-  RenderFactorySlot,
-} from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { PropsLocale, PropsRuntime, PropsStore, RenderFactorySlot } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { AcpPermissionPendingQuestion } from './permission-question-carrier.ts'
-import {
-  questionTextIn,
-  type AcpQuestionItem,
-  type AcpQuestionLanguage,
-} from '../../contract/permission-question.ts'
+import { questionTextIn, type AcpQuestionItem, type AcpQuestionLanguage } from '../../contract/permission-question.ts'
+import { parseAcpApprovalView, type AcpApprovalDetailModel, type AcpApprovalWarning } from './acp-approval-view.ts'
+import { acpApprovalDetailStore } from './acp-approval-detail-store.ts'
 import css from './AcpPermissionQuestion.module.css'
 
 export interface NativeApprovalCardProps {
   readonly requestKey: string
   readonly title: string
   readonly description?: string
+  readonly warning?: AcpApprovalWarning
   readonly callId?: string
   readonly allowLabel?: string
   readonly canAnswer: () => boolean
@@ -98,15 +92,17 @@ function answerable(pending: AcpPermissionPendingQuestion): boolean {
 export function resolveNativeApprovalCard(
   question: AcpQuestionItem,
   language: AcpQuestionLanguage,
-): {
-  readonly title: string
-  readonly description: string | undefined
-  readonly allow: string
-  readonly reject: string | undefined
-  readonly remember:
-    | { readonly allow: string; readonly reject?: string }
-    | undefined
-} | undefined {
+):
+  | {
+      readonly title: string
+      readonly description: string | undefined
+      readonly warning?: AcpApprovalWarning
+      readonly detail?: AcpApprovalDetailModel
+      readonly allow: string
+      readonly reject: string | undefined
+      readonly remember: { readonly allow: string; readonly reject?: string } | undefined
+    }
+  | undefined {
   const spec = question.acpApprovalCard
   if (!spec) return undefined
   const labels = new Set((question.options ?? []).map((option) => option.label))
@@ -116,13 +112,22 @@ export function resolveNativeApprovalCard(
   if (submitted.some((label) => !labels.has(label))) return undefined
   const display = questionTextIn(question, language)
   const header = display.header?.trim()
+  const view = parseAcpApprovalView(display.question, {
+    language,
+    ...(header === undefined || header === '' ? {} : { header }),
+    ...(spec.rememberNote?.[language] === undefined ? {} : { rememberNote: spec.rememberNote[language] }),
+  })
   const title =
-    header !== undefined && header !== '' && header !== 'Permission request' && header !== '授权请求'
-      ? `${header} · ${display.question}`
-      : display.question
+    view !== undefined
+      ? view.title
+      : header !== undefined && header !== '' && header !== 'Permission request' && header !== '授权请求'
+        ? `${header} · ${display.question}`
+        : display.question
   return {
     title,
-    description: spec.rememberNote?.[language],
+    description: view !== undefined ? view.description : spec.rememberNote?.[language],
+    ...(view?.warning === undefined ? {} : { warning: view.warning }),
+    ...(view === undefined ? {} : { detail: view.detail }),
     allow: spec.allow,
     reject: spec.reject,
     remember: spec.remember,
@@ -132,42 +137,56 @@ export function resolveNativeApprovalCard(
 /** An explicit, fixed-option answer surface; no free-text or implicit choice. */
 export function AcpPermissionQuestion(props: Props) {
   const question = props.matched.questions[0]!
-  const fallback = h(
-    'div',
-    { className: css.frame },
-    h(PermissionQuestionSurface, { ...props, key: question.id }),
-  )
+  const fallback = h('div', { className: css.frame }, h(PermissionQuestionSurface, { ...props, key: question.id }))
   const approvalCard = resolveNativeApprovalCard(question, props.language)
-  if (approvalCard !== undefined && typeof props.renderFactorySlot === 'function') {
+  const detail = approvalCard?.detail
+  const renderFactorySlot = typeof props.renderFactorySlot === 'function' ? props.renderFactorySlot : undefined
+  const hasNativeFactory = renderFactorySlot !== undefined
+  const detailKey = detail === undefined || !hasNativeFactory ? undefined : question.id
+  // Cleanup runs only when the detail key changes or the question unmounts.
+  useEffect(() => {
+    if (detailKey === undefined) return
+    return () => {
+      acpApprovalDetailStore.delete(detailKey)
+    }
+  }, [detailKey])
+  // Commit after render: unchanged structure is a no-op; changed content that
+  // the silent render write already staged emits exactly one notification.
+  useEffect(() => {
+    if (detailKey === undefined || detail === undefined) return
+    acpApprovalDetailStore.set(detailKey, detail)
+    acpApprovalDetailStore.commit(detailKey)
+  }, [detailKey, detail])
+  if (approvalCard !== undefined && hasNativeFactory) {
+    // The native card renders conversation.approval.detail during this same
+    // render pass, so make its structured payload available synchronously.
+    if (detailKey !== undefined && detail !== undefined) acpApprovalDetailStore.set(detailKey, detail, { silent: true })
     const submitLabel = (label: string) =>
-      props.matched
-        .answer({ answers: [{ id: question.id, selected: [label] }] })
-        .then(() => {
-          props.actions.clear(question.id)
-        })
+      props.matched.answer({ answers: [{ id: question.id, selected: [label] }] }).then(() => {
+        props.actions.clear(question.id)
+      })
     const dismiss = () =>
       props.matched.dismiss().then(() => {
         props.actions.clear(question.id)
       })
-    return props.renderFactorySlot(
+    return renderFactorySlot(
       'conversation.approval.card',
       {
         requestKey: question.id,
         title: approvalCard.title,
         ...(approvalCard.description === undefined ? {} : { description: approvalCard.description }),
+        ...(approvalCard.warning === undefined ? {} : { warning: approvalCard.warning }),
+        ...(approvalCard.detail === undefined ? {} : { callId: question.id }),
         canAnswer: () => answerable(props.matched),
         onAllow: () => submitLabel(approvalCard.allow),
-        onReject: () =>
-          approvalCard.reject === undefined ? dismiss() : submitLabel(approvalCard.reject),
+        onReject: () => (approvalCard.reject === undefined ? dismiss() : submitLabel(approvalCard.reject)),
         ...(approvalCard.remember === undefined
           ? {}
           : {
               remember: {
                 onAllow: () => submitLabel(approvalCard.remember!.allow),
                 onReject: () =>
-                  approvalCard.remember!.reject === undefined
-                    ? dismiss()
-                    : submitLabel(approvalCard.remember!.reject),
+                  approvalCard.remember!.reject === undefined ? dismiss() : submitLabel(approvalCard.remember!.reject),
               },
             }),
       },

@@ -81,6 +81,11 @@ import { createAcpPanelStore } from './data/stores/panel-store.ts'
 import type { AcpPanelStoreActions } from './data/stores/panel-store.ts'
 import { AcpSection } from './ui/AcpSection.ts'
 import { AcpPermissionQuestion, createAcpPermissionQuestionStore } from './ui/acp-permission-question.ts'
+import {
+  createAcpBinaryApprovalRenderer,
+  installAcpApprovalDetailSlot,
+  isStructuredAcpPendingApproval,
+} from './ui/acp-approval-detail.ts'
 import { isAcpPermissionQuestion } from './ui/permission-question-carrier.ts'
 import { nativeRequestAttribute, revealChildRequest } from './ui/reveal-child-request.ts'
 import { actionableChildRequest, teamRequestSource } from './ui/team-approval-actions.ts'
@@ -331,6 +336,18 @@ async function registerUi(ctx: ClientContext): Promise<void> {
         }),
     ),
   )
+  ctx.slots.inject('conversation.composer', () =>
+    ctx.slots.register(
+      {
+        name: 'conversation.composer',
+        priority: 0,
+        select: ({ pendingInteraction }: ComposerChainProps) =>
+          isStructuredAcpPendingApproval(pendingInteraction) ? pendingInteraction : null,
+        locale: 'acpActivity',
+      },
+      createAcpBinaryApprovalRenderer(() => (ctx.locale.resolveText({ en: 'en', zh: 'zh' }) === 'zh' ? 'zh' : 'en')),
+    ),
+  )
   ctx.effect(
     () => () => {
       panelController.dispose()
@@ -413,6 +430,7 @@ async function registerUi(ctx: ClientContext): Promise<void> {
     { routes: managedRoutes.store, settings: settingsScope },
   )
   installNativeToolRenderer(ctx)
+  installAcpApprovalDetailSlot(ctx)
   installAcpAssistantStream(ctx, {
     journalHub,
     t: ctx.locale.bind('acpActivity'),
