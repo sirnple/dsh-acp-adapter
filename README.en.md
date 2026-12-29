@@ -24,7 +24,7 @@ Choose Devin, Codex, Claude Agent, OpenCode, Antigravity or CodeBuddy in the **D
 
 | DSH        | Paste into “Package name or address”              |
 | ---------- | ------------------------------------------------- |
-| 0.3.0-rc.5 | `@sirnple/dsh-acp-adapter@0.3.0-rc.5.2-sirnple.6` |
+| 0.3.0-rc.5 | `@sirnple/dsh-acp-adapter@0.3.0-rc.5.2-sirnple.7` |
 
 > This repository is the `sirnple` fork and publishes to the `@sirnple` npm scope. Pin the complete version compatible with your installed DSH release.
 

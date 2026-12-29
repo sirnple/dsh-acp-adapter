@@ -24,7 +24,7 @@
 
 | DSH        | 复制到「包名或地址」                              |
 | ---------- | ------------------------------------------------- |
-| 0.3.0-rc.5 | `@sirnple/dsh-acp-adapter@0.3.0-rc.5.2-sirnple.6` |
+| 0.3.0-rc.5 | `@sirnple/dsh-acp-adapter@0.3.0-rc.5.2-sirnple.7` |
 
 > 本仓库是 `sirnple` 维护的 fork，发布到 `@sirnple` npm 作用域；安装时请固定与当前 DSH 匹配的完整版本。
 
