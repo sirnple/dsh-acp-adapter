@@ -344,6 +344,17 @@ export class AcpHandoffs extends Service {
         })
       }
     }
+    // A restart-recovered destination that already continued the conversation no
+    // longer needs the stale interruption notice. Keep the reduced history grant.
+    if (record.phase === 'interrupted' && record.destinationSessionId && !record.destinationUnavailable) {
+      const destination = record.destinationSessionId
+      if (await this.destinationResumed(destination)) {
+        authorize(record.sourceSessionId)
+        authorize(destination)
+        return this.store.writeHandoff({ ...record, phase: 'cancelled', allowHistory: false })
+      }
+      return record
+    }
     if (record.phase !== 'summarizing' && record.phase !== 'queued') return record
     const source = record.phase === 'summarizing'
     const id = source ? record.sourceSessionId : record.destinationSessionId!
@@ -423,8 +434,26 @@ export class AcpHandoffs extends Service {
     return registry.archivedSessionIds.includes(target) || (!stored && !live.get(target))
   }
 
+  /** A completed turn or a direct user message proves the destination resumed after recovery. */
+  private async destinationResumed(id: string): Promise<boolean> {
+    try {
+      const query = this.ctx.get('sessionQuery', false)
+      if (!query) return false
+      using observed = await query.observeSession(SessionId(id), { projectionMode: 'none' })
+      const events = await readObservedEvents(observed)
+      return events.some(
+        (event) =>
+          (event.type === 'turn/end' && event.data.reason.kind === 'completed') ||
+          (event.type === 'user/message' && event.data.source?.kind === 'user'),
+      )
+    } catch {
+      // An unavailable or still loading observation must not break status lookup.
+      return false
+    }
+  }
+
   private async cancel(record: HandoffRecord, authorize: (id: string) => void) {
-    if (record.phase !== 'summarizing' && record.phase !== 'draft') return record
+    if (record.phase !== 'summarizing' && record.phase !== 'draft' && record.phase !== 'interrupted') return record
     const agent =
       record.phase === 'summarizing' ? this.ctx.get('agents', false)?.get(SessionId(record.sourceSessionId)) : undefined
     const queued = agent && pending(agent, record.id, 'summary')

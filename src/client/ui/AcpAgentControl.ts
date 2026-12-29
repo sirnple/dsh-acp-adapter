@@ -35,9 +35,10 @@ import {
   subscribeFirstTurnIntent,
 } from '../data/first-turn-intent.ts'
 
-type AgentControlProps = PropsRuntime<'conversation.input.left'> &
+type AgentControlProps = Omit<PropsRuntime<'conversation.input.permission'>, 'locked'> &
   PropsLocale<'acpActivity'> &
   Pick<ComposerDefaultProvider, 'watchDefaultProvider'> & {
+    readonly locked?: boolean
     getDefaultSelection(): Promise<{ provider: string; model: string } | undefined>
     readonly remote: AcpRemoteLike
     readonly streamFactory: RemoteStreamFactory
@@ -68,6 +69,7 @@ export function AcpAgentControl({
   useProjection,
   useSession,
   useAccess,
+  locked,
   t,
   remote,
   streamFactory,
@@ -114,6 +116,13 @@ export function AcpAgentControl({
   )
   const [readFailed, setReadFailed] = useState(false)
   const [preferredSetting, setPreferredSetting] = useState<string | undefined>(undefined)
+  // Keep the latest transport for re-subscriptions triggered by a real session
+  // change, without treating an equivalent per-render service proxy as a new
+  // subscription and clearing the visible snapshot on every composer render.
+  const streamTransport = useRef({ remote, streamFactory })
+  useLayoutEffect(() => {
+    streamTransport.current = { remote, streamFactory }
+  })
   const epoch = useRef(0)
   const viewSignal = useRef<AbortController | null>(null)
   const [retry, setRetry] = useState(0)
@@ -128,9 +137,10 @@ export function AcpAgentControl({
     if (selectedProvider === undefined || sessionId === undefined) return
     const abort = new AbortController()
     viewSignal.current = abort
+    const transport = streamTransport.current
     const stream = agentSessionStream(
-      remote,
-      streamFactory,
+      transport.remote,
+      transport.streamFactory,
       supportsPreselection ? { sessionId, provider: selectedProvider } : sessionId,
       (value) => {
         if (current !== epoch.current) return
@@ -162,7 +172,7 @@ export function AcpAgentControl({
       abort.abort()
       void stream.dispose()
     }
-  }, [selectedProvider, model, supportsPreselection, remote, streamFactory, sessionId, retry, intentKey])
+  }, [selectedProvider, model, supportsPreselection, sessionId, retry, intentKey])
 
   useLayoutEffect(() => {
     if (
@@ -192,6 +202,7 @@ export function AcpAgentControl({
       {
         type: 'button',
         className: `${css.trigger} ${css.retryTrigger}`,
+        disabled: locked === true,
         onClick: () => setRetry((value) => value + 1),
       },
       error ? localizedDiagnostic(t, error.key, error.detail) : t('agentControlChooseSetting'),
@@ -210,7 +221,7 @@ export function AcpAgentControl({
       (!snapshot.preselection || snapshot.preselectionRevision !== undefined),
   }
   const groups = agentControlMenuGroups(visibleSnapshot, t, model)
-  const primary = supportsPreselection ? primaryAgentControlGroup(groups) : undefined
+  const primary = primaryAgentControlGroup(groups)
   const label = primary
     ? (primary.choices.find((choice) => choice.current)?.label ?? primary.name)
     : agentControlLabel(snapshot, t)
@@ -237,7 +248,6 @@ export function AcpAgentControl({
         ? t('agentStateStale')
         : undefined
   if (snapshot.preselection && status && !unconfirmed) footer.push({ type: 'label', id: 'preselection', text: status })
-  const nativeCommands = readFailed ? undefined : snapshot.nativeCommands
   if (snapshot.freshness === 'stale' && !snapshot.preselection && !running)
     footer.push({
       type: 'label',
@@ -250,17 +260,8 @@ export function AcpAgentControl({
     })
   if (snapshot.pendingModeId != null)
     footer.push({ type: 'label', id: 'pending-mode', text: t('agentControlModePending') })
-  if (
-    groups.length === 0 &&
-    footer.length === 0 &&
-    error === null &&
-    !snapshot.preselected?.length &&
-    !intent &&
-    !nativeCommands
-  )
+  if (groups.length === 0 && footer.length === 0 && error === null && !snapshot.preselected?.length && !intent)
     return null
-  if (snapshot.preselection && !readFailed && !nativeCommands)
-    footer.push({ type: 'label', id: 'commands-pending', text: t('agentCommandsPending') })
   if (running || (!visibleSnapshot.editable && snapshot.freshness === 'live'))
     footer.push({ type: 'label', id: 'read-only', text: t(running ? 'agentControlRunning' : 'agentControlReadOnly') })
   if (error !== null) footer.push({ type: 'label', id: 'error', text: localizedDiagnostic(t, error.key, error.detail) })
@@ -356,7 +357,6 @@ export function AcpAgentControl({
   return h(AgentSessionMenu, {
     agentIcon: profileIcon(snapshot.profileId, profile),
     groups,
-    ...(nativeCommands && { nativeCommands: { ...nativeCommands, owner: snapshot.profileId } }),
     expanded,
     primaryGroup: primary,
     pendingIntent: intent !== null,
@@ -368,7 +368,7 @@ export function AcpAgentControl({
     label: unconfirmed ? t('agentControlChooseSetting') : label,
     t,
     open,
-    disabled: busy,
+    disabled: busy || locked === true,
     side: 'top',
     onOpenChange: (value) => {
       if (value && readFailed) setRetry((current) => current + 1)

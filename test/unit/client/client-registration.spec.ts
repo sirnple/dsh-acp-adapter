@@ -164,7 +164,6 @@ describe('client contribution', () => {
         expect.objectContaining({ key: 'acp-activity' }),
         expect.objectContaining({ key: 'acp-inline-activity' }),
         expect.objectContaining({ name: 'conversation.chat.turnTail', id: 'dsh-acp-tool-files' }),
-        expect.objectContaining({ id: 'dsh-acp-agent-control' }),
         expect.objectContaining({ name: 'conversation.input.dock', id: 'dsh-acp-unrouted-history' }),
       ]),
     )

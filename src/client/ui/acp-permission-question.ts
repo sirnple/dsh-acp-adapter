@@ -7,10 +7,40 @@ import {
   MarkdownText,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { defineStore, type EngineStoreHandle } from '@deepseek-ai/dsh-client-store'
-import type { PropsLocale, PropsRuntime, PropsStore } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type {
+  PropsLocale,
+  PropsRuntime,
+  PropsStore,
+  RenderFactorySlot,
+} from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { AcpPermissionPendingQuestion } from './permission-question-carrier.ts'
-import { questionTextIn, type AcpQuestionLanguage } from '../../contract/permission-question.ts'
+import {
+  questionTextIn,
+  type AcpQuestionItem,
+  type AcpQuestionLanguage,
+} from '../../contract/permission-question.ts'
 import css from './AcpPermissionQuestion.module.css'
+
+export interface NativeApprovalCardProps {
+  readonly requestKey: string
+  readonly title: string
+  readonly description?: string
+  readonly callId?: string
+  readonly allowLabel?: string
+  readonly canAnswer: () => boolean
+  readonly onAllow: () => Promise<void>
+  readonly onReject: () => Promise<void>
+  readonly remember?: {
+    readonly onAllow: () => Promise<void>
+    readonly onReject: () => Promise<void>
+  }
+}
+
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
+  interface SlotFactoryMap {
+    'conversation.approval.card': { scope: 'session'; props: NativeApprovalCardProps }
+  }
+}
 
 interface PermissionQuestionDraft {
   selectedByQuestion: Record<string, string | undefined>
@@ -53,22 +83,100 @@ export function createAcpPermissionQuestionStore(): EngineStoreHandle<
 
 type Props = PropsRuntime<'conversation.composer'> &
   PropsStore<ReturnType<typeof createAcpPermissionQuestionStore>> &
-  PropsLocale<'acpActivity'> & { matched: AcpPermissionPendingQuestion; language: AcpQuestionLanguage }
+  PropsLocale<'acpActivity'> & {
+    matched: AcpPermissionPendingQuestion
+    language: AcpQuestionLanguage
+    renderFactorySlot?: RenderFactorySlot | undefined
+  }
 
 function answerable(pending: AcpPermissionPendingQuestion): boolean {
   const snapshot = pending.snapshot()
   return snapshot.channel !== 'none' && !snapshot.closed && pending.review === undefined
 }
 
+/** Project a valid ACP approval spec onto the native approval card contract. */
+export function resolveNativeApprovalCard(
+  question: AcpQuestionItem,
+  language: AcpQuestionLanguage,
+): {
+  readonly title: string
+  readonly description: string | undefined
+  readonly allow: string
+  readonly reject: string | undefined
+  readonly remember:
+    | { readonly allow: string; readonly reject?: string }
+    | undefined
+} | undefined {
+  const spec = question.acpApprovalCard
+  if (!spec) return undefined
+  const labels = new Set((question.options ?? []).map((option) => option.label))
+  const submitted = [spec.allow, spec.reject, spec.remember?.allow, spec.remember?.reject].filter(
+    (label): label is string => label !== undefined,
+  )
+  if (submitted.some((label) => !labels.has(label))) return undefined
+  const display = questionTextIn(question, language)
+  const header = display.header?.trim()
+  const title =
+    header !== undefined && header !== '' && header !== 'Permission request' && header !== '授权请求'
+      ? `${header} · ${display.question}`
+      : display.question
+  return {
+    title,
+    description: spec.rememberNote?.[language],
+    allow: spec.allow,
+    reject: spec.reject,
+    remember: spec.remember,
+  }
+}
+
 /** An explicit, fixed-option answer surface; no free-text or implicit choice. */
 export function AcpPermissionQuestion(props: Props) {
-  // A native slot may present a different request; temporary UI state belongs
-  // to the Host question, just like its persisted selection.
-  return h(
+  const question = props.matched.questions[0]!
+  const fallback = h(
     'div',
     { className: css.frame },
-    h(PermissionQuestionSurface, { ...props, key: props.matched.questions[0]!.id }),
+    h(PermissionQuestionSurface, { ...props, key: question.id }),
   )
+  const approvalCard = resolveNativeApprovalCard(question, props.language)
+  if (approvalCard !== undefined && typeof props.renderFactorySlot === 'function') {
+    const submitLabel = (label: string) =>
+      props.matched
+        .answer({ answers: [{ id: question.id, selected: [label] }] })
+        .then(() => {
+          props.actions.clear(question.id)
+        })
+    const dismiss = () =>
+      props.matched.dismiss().then(() => {
+        props.actions.clear(question.id)
+      })
+    return props.renderFactorySlot(
+      'conversation.approval.card',
+      {
+        requestKey: question.id,
+        title: approvalCard.title,
+        ...(approvalCard.description === undefined ? {} : { description: approvalCard.description }),
+        canAnswer: () => answerable(props.matched),
+        onAllow: () => submitLabel(approvalCard.allow),
+        onReject: () =>
+          approvalCard.reject === undefined ? dismiss() : submitLabel(approvalCard.reject),
+        ...(approvalCard.remember === undefined
+          ? {}
+          : {
+              remember: {
+                onAllow: () => submitLabel(approvalCard.remember!.allow),
+                onReject: () =>
+                  approvalCard.remember!.reject === undefined
+                    ? dismiss()
+                    : submitLabel(approvalCard.remember!.reject),
+              },
+            }),
+      },
+      { fallback },
+    )
+  }
+  // A native slot may present a different request; temporary UI state belongs
+  // to the Host question, just like its persisted selection.
+  return fallback
 }
 
 function PermissionQuestionSurface(props: Props) {

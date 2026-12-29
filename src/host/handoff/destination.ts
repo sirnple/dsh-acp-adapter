@@ -1,5 +1,6 @@
 import type { SessionObservation } from '@deepseek-ai/dsh-session-query'
 import { observedLength, readObservedEvents } from '../composition/observation-events.ts'
+import { copySessionPermissionMode } from '../composition/permission-inheritance.ts'
 import { selectSessionModel } from '../composition/session-model-selection.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -221,6 +222,9 @@ export async function createHandoffDestination(
     )
       throw changedSession()
     selectSessionModel(agent, selected)
+    // Carry the source permission preset as soon as the destination exists so
+    // the first model step already sees the inherited knobs.
+    await copySessionPermissionMode(ctx, source.session, agent.session)
     await sessions.flush(agent.session)
   })
   return id

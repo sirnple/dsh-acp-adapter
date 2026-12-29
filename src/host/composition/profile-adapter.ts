@@ -188,7 +188,14 @@ import {
 import { SessionReviewActivity, type ApprovalReviewConnection } from '../approval-review/session-activity.ts'
 import { type ReviewDestination, ApprovalReviewScope } from '../approval-review/scope.ts'
 import { approvalReviewInput, type ApprovalReviewIntents } from '../subagent/approval-intent.ts'
-import { acpSelectOption, normalizeAcpConfigOptionKey } from '../../contract/config-options.ts'
+import { acpConfigOptionKind, acpSelectOption, normalizeAcpConfigOptionKey } from '../../contract/config-options.ts'
+import { teamModeChoices } from '../../contract/session-modes.ts'
+import {
+  readSessionPermissionIntent,
+  resolveAcpEquivalentMode,
+  type SessionPermissionIntent,
+} from './permission-inheritance.ts'
+import { NativeCommandsBridge } from './native-commands-bridge.ts'
 import {
   acpDeclaredModelRoute,
   acpModelConfigOption,
@@ -412,6 +419,7 @@ export class AcpProfileAdapter extends LlmAdapter {
   private readonly handoffs = new Map<string, HandoffOwner>()
   private readonly recovery: ProfileRecovery
   private readonly deliveredHostInstructions = new WeakMap<AcpProfileRuntime, string>()
+  private readonly nativeCommands: NativeCommandsBridge
 
   constructor(
     readonly profileId: string,
@@ -458,6 +466,7 @@ export class AcpProfileAdapter extends LlmAdapter {
     private readonly reviewIntents?: ApprovalReviewIntents,
   ) {
     super()
+    this.nativeCommands = new NativeCommandsBridge(hostRoot, (message) => this.log?.(message))
     this.ledger = new DispatchLedger(ledgerStore)
     this.ownsContinuity = continuity === undefined && hostRoot === undefined
     this.continuity = continuity ?? (hostRoot === undefined ? new AcpHostContinuity() : ensureHostContinuity(hostRoot))
@@ -982,21 +991,54 @@ export class AcpProfileAdapter extends LlmAdapter {
     if (runtime && (this.runtimeBindings.get(runtime)?.committedPromptOrdinal ?? 0) > 0) return
     const probe = this.probeSnapshot(provider)?.result
     const source = runtime ?? (probe?.kind === 'ok' ? discoveredSessionOptions(probe, model) : undefined)
-    return withPreselection(
-      {
-        ...this.sessionControls.liveAgentSessionSnapshot(sessionId, source ?? {}),
-        ...this.nativeCommandView(sessionId),
-        ...this.approvalReviewStatus(sessionId, runtime),
-        preselection: true,
-        preselectionRevision: Math.max(
-          session.facts.preselectionRevision ?? 0,
-          (session.facts.lastModelSelectionSeq ?? -1) + 1,
-        ),
-        freshness: 'stale',
-        editable: !session.facts.turnOpen && !this.handoffs.has(sessionId) && !this.closing,
-      },
-      pending,
-    )
+    let base: AgentSessionSnapshotView = {
+      ...this.sessionControls.liveAgentSessionSnapshot(sessionId, source ?? {}),
+      ...this.nativeCommandView(sessionId),
+      ...this.approvalReviewStatus(sessionId, runtime),
+      preselection: true,
+      preselectionRevision: Math.max(
+        session.facts.preselectionRevision ?? 0,
+        (session.facts.lastModelSelectionSeq ?? -1) + 1,
+      ),
+      freshness: 'stale',
+      editable: !session.facts.turnOpen && !this.handoffs.has(sessionId) && !this.closing,
+    }
+    // Preview the equivalent permission mode before the first prompt is sent.
+    // This only overrides the view: no RPC, no preselected entry, no mutation.
+    try {
+      const pendingHasMode =
+        pending?.choices.some((choice) => {
+          if (choice.kind === 'mode') return true
+          if (choice.kind !== 'config') return false
+          const option = source?.configOptions?.find((candidate) => candidate.id === choice.id)
+          return option !== undefined && acpConfigOptionKind(option) === 'mode'
+        }) === true
+      if (!pendingHasMode && !this.sessionControls.hasConfirmedUserMode(sessionId)) {
+        const sessions = this.hostRoot?.get('sessions', false) as { get?(id: never): unknown } | undefined
+        const sessionObj = sessions?.get?.(sessionId as never)
+        if (sessionObj !== undefined && sessionObj !== null) {
+          const intent = readSessionPermissionIntent(this.hostRoot, sessionObj)
+          // Only a synchronous intent can preview; an async read is left to first bind.
+          if (intent !== null && typeof intent === 'object' && typeof (intent as { then?: unknown }).then !== 'function') {
+            const target = resolveAcpEquivalentMode(intent as SessionPermissionIntent, teamModeChoices(base))
+            if (target !== undefined) {
+              if (target.write.kind === 'mode') {
+                base = { ...base, currentModeId: target.write.id }
+              } else if (typeof target.write.value === 'string') {
+                const value = target.write.value
+                const configOptions = base.configOptions?.map((option) =>
+                  option.id === target.write.id && option.type === 'select' ? { ...option, currentValue: value } : option,
+                )
+                if (configOptions !== undefined && configOptions !== null) base = { ...base, configOptions }
+              }
+            }
+          }
+        }
+      }
+    } catch {
+      /* the preview is best effort and must never break the first-turn view */
+    }
+    return withPreselection(base, pending)
   }
 
   /** Store an explicit choice in the native session before acknowledging the click; discovery never auto-selects. */
@@ -1648,11 +1690,83 @@ export class AcpProfileAdapter extends LlmAdapter {
     return verify
   }
 
+  /** Mirror the active runtime's native slash commands into the agent-scoped DSH registry. */
+  private syncNativeCommands(sessionId: string, runtime: AcpProfileRuntime): void {
+    try {
+      if (this.closing !== undefined) return
+      if (this.runtimeForSession(sessionId) !== runtime) return
+      this.nativeCommands.sync(sessionId, this.profileId, runtime.nativeCommands)
+    } catch (error) {
+      this.log?.(`ACP native command bridge sync skipped: ${String(error)}`)
+    }
+  }
+
+  /**
+   * For a brand-new ACP conversation with no explicit user mode choice, map
+   * the DSH permission preset to its ACP equivalent (or `default`). Any
+   * failure is contained: mode mapping never blocks the conversation.
+   */
+  private async applyEquivalentAcpMode(
+    sessionId: string,
+    runtime: AcpProfileRuntime,
+    binding: AcpBindingData | undefined,
+    session: SessionLike | undefined,
+  ): Promise<void> {
+    try {
+      if (binding === undefined || binding.committedPromptOrdinal !== 0) return
+      if (session === undefined) return
+      if (
+        session.header?.origin === 'subagent' &&
+        hasDelegatedModePolicy(this.hostRoot, session, this.profileId)
+      )
+        return
+      if (this.runtimeForSession(sessionId) !== runtime || this.runtimeBindings.get(runtime) !== binding) return
+      if (this.sessionControls.hasConfirmedUserMode(sessionId)) return
+      const sidecar = this.sidecar
+      if (sidecar !== undefined) {
+        const modeIntent =
+          typeof sidecar.readModeIntent === 'function' ? await sidecar.readModeIntent(sessionId as never) : undefined
+        if (modeIntent !== undefined) return
+        const desired =
+          typeof sidecar.readDesiredConfig === 'function'
+            ? await sidecar.readDesiredConfig(sessionId as never)
+            : undefined
+        if (desired !== undefined && desired.profileId === this.profileId) {
+          if (desired.legacyModeId !== undefined) return
+          const hasDesiredMode = desired.values.some((entry) => {
+            const option = runtime.configOptions?.find((candidate) => candidate.id === entry.id)
+            return option !== undefined && acpConfigOptionKind(option) === 'mode'
+          })
+          if (hasDesiredMode) return
+        }
+      }
+      const choices = teamModeChoices(this.sessionControls.liveAgentSessionSnapshot(sessionId, runtime))
+      if (choices.length === 0) return
+      const permissionIntent = await readSessionPermissionIntent(this.hostRoot, session)
+      const target = resolveAcpEquivalentMode(permissionIntent, choices)
+      if (target === undefined) return
+      if (this.runtimeForSession(sessionId) !== runtime || this.runtimeBindings.get(runtime) !== binding) return
+      if (target.write.kind === 'config') {
+        if (typeof runtime.setConfigOption !== 'function') return
+        await runtime.setConfigOption(target.write.id, target.write.value as string | boolean)
+      } else {
+        if (typeof runtime.setMode !== 'function') return
+        await runtime.setMode(target.write.id)
+      }
+      if (this.runtimeForSession(sessionId) !== runtime) return
+      await this.persistRuntimeSnapshot(sessionId, runtime)
+      this.controlsChanged?.(sessionId)
+    } catch (error) {
+      this.log?.(`ACP equivalent mode mapping skipped for ${this.profileId}: ${String(error)}`)
+    }
+  }
+
   private async persistRuntimeSnapshot(sessionId: string, runtime: AcpProfileRuntime, strict = false): Promise<void> {
     if (this.runtimeForSession(sessionId) !== runtime) {
       if (strict) throw new Error('ACP runtime changed before its terminal snapshot could be persisted')
       return
     }
+    this.syncNativeCommands(sessionId, runtime)
     this.models.observeContextWindow(`acp-${this.profileId}`, runtime.modelContextWindow)
     if (!strict) this.controlsChanged?.(sessionId)
     if (this.sidecar === undefined) {
@@ -2787,6 +2901,7 @@ export class AcpProfileAdapter extends LlmAdapter {
             }
           }
         }
+        self.syncNativeCommands(sessionKey, runtime)
         // ACP configuration is session-scoped. Reconcile the stock DSH request
         // only after setup/restore has established the session, but before the
         // dispatch WAL: a rejected or unconfirmed change must cause zero WAL and
@@ -2937,6 +3052,9 @@ export class AcpProfileAdapter extends LlmAdapter {
               },
               options.signal,
             )
+          }
+          if (!pendingFirstOptions) {
+            await self.applyEquivalentAcpMode(sessionKey, runtime, bindingForModeRestore, session)
           }
           await self.persistRuntimeSnapshot(sessionKey, runtime)
         } catch (error: unknown) {
@@ -4973,6 +5091,7 @@ export class AcpProfileAdapter extends LlmAdapter {
   private async closeOwnedResources(): Promise<void> {
     const failures: unknown[] = []
     this.projectionAdmissionClosed = true
+    this.nativeCommands.dispose()
     this.settlementCloseController.abort(new DOMException('Adapter closed', 'AbortError'))
     const reviewsClosed = this.approvalReview?.close()
     this.sessionOperationControllers.clear()
@@ -5052,7 +5171,10 @@ export class AcpProfileAdapter extends LlmAdapter {
     this.continuity.executionOwners.retain(key.slice(0, key.lastIndexOf(':')), runtime)
     this.runtimes.delete(key)
     const sessionId = key.slice(0, key.lastIndexOf(':'))
-    if (!this.runtimeForSession(sessionId)) this.reviewActivity.forget(sessionId)
+    if (!this.runtimeForSession(sessionId)) {
+      this.reviewActivity.forget(sessionId)
+      this.nativeCommands.clear(sessionId)
+    }
     this.controlsChanged?.(sessionId)
     await runtime.close().catch(() => undefined)
   }
@@ -5150,7 +5272,10 @@ export class AcpProfileAdapter extends LlmAdapter {
     runtime = this.runtimeFactory({
       ...this.runtimeOptionsFor(sessionId, profile, cwd, outcomes),
       onNativeCommandsChanged: () => {
-        if (runtime && this.runtimeForSession(sessionId) === runtime) this.controlsChanged?.(sessionId)
+        if (runtime && this.runtimeForSession(sessionId) === runtime) {
+          this.syncNativeCommands(sessionId, runtime)
+          this.controlsChanged?.(sessionId)
+        }
       },
       onSessionUpdate: (notification): void => {
         if (

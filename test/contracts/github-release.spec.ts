@@ -89,7 +89,7 @@ describe('GitHub release publication', () => {
   })
 
   it('requires the standard npm package/version filename for a Release asset', () => {
-    const expected = 'zaimokuza-dsh-acp-adapter-1.2.3-alpha.2.tgz'
+    const expected = 'sirnple-dsh-acp-adapter-1.2.3-alpha.2.tgz'
     expect(npmTarballFilename(name, version)).toBe(expected)
     expect(assertNpmTarballFilename(`/tmp/${expected}`, manifest)).toBe(expected)
     expect(() => assertNpmTarballFilename('/tmp/rebuilt.tgz', manifest)).toThrow(`filename must be ${expected}`)

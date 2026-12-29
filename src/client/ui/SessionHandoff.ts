@@ -181,8 +181,18 @@ export function HandoffDock({
             size: 'sm',
             disabled: busy,
             onClick: () => {
-              if (phase === 'interrupted') setDismissed(record.id)
-              else
+              if (phase === 'interrupted') {
+                setDismissed(record.id)
+                void act(async () => {
+                  try {
+                    await client.change(sessionId, { kind: 'cancel', id: record.id })
+                  } catch (err) {
+                    setDismissed((current) => (current === record.id ? undefined : current))
+                    await client.refresh(sessionId).catch(() => {})
+                    throw err
+                  }
+                })
+              } else
                 void act(async () => {
                   try {
                     await client.change(sessionId, {

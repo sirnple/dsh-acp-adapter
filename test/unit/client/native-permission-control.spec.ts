@@ -8,6 +8,9 @@ import {
 } from '../../../src/client/ui/native-permission-control.ts'
 
 const testState = vi.hoisted(() => ({ fallback: undefined as string | null | undefined }))
+const stockCalls = vi.hoisted(
+  () => [] as { slot: string; registrant: string; wrap: (Native: unknown, props: unknown) => unknown }[],
+)
 vi.mock('react', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   useMemo: (create: () => unknown) => create(),
@@ -18,6 +21,21 @@ vi.mock('../../../src/client/ui/composer-provider.ts', async (importOriginal) =>
   ...(await importOriginal<object>()),
   useComposerDefault: () => testState.fallback,
 }))
+vi.mock('../../../src/client/ui/native-tool-renderer.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../src/client/ui/native-tool-renderer.ts')>()
+  return {
+    ...actual,
+    composeStockSlot: (...args: Parameters<typeof actual.composeStockSlot>) => {
+      const [, slot, , , registrant, wrap] = args
+      stockCalls.push({
+        slot,
+        registrant,
+        wrap: wrap as unknown as (Native: unknown, props: unknown) => unknown,
+      })
+      return actual.composeStockSlot(...args)
+    },
+  }
+})
 
 describe('DSH permission controls follow each composer’s selected model', () => {
   const Native = () => null
@@ -73,6 +91,85 @@ describe('DSH permission controls follow each composer’s selected model', () =
     expect(restricted.nativeProps.popup.dismiss).toHaveBeenCalledOnce()
     testState.fallback = null
     expect(NativePermissionControl(props(undefined))).toMatchObject({ type: Native })
+  })
+
+  it('renders the ACP control inline when renderAcp is provided and keeps native, pending and unverified routes unchanged', async () => {
+    const props = await fixture(['acp-managed'])
+    const renderAcp = vi.fn(() => 'acp-inline-control')
+    const withRender = (provider: string | undefined, command: string | null = 'permission', proven = false) => ({
+      ...props(provider, command, proven),
+      renderAcp,
+    })
+    testState.fallback = 'acp-managed'
+    expect(NativePermissionControl(props('acp-managed'))).toBeNull()
+    const acp = withRender('acp-managed')
+    expect(NativePermissionControl(acp)).toBe('acp-inline-control')
+    expect(renderAcp).toHaveBeenCalledExactlyOnceWith(acp.nativeProps)
+
+    renderAcp.mockClear()
+    const native = withRender('deepseek')
+    expect(NativePermissionControl(native)).toMatchObject({ type: Native })
+    expect(renderAcp).not.toHaveBeenCalled()
+
+    const uninitialized = await fixture()
+    testState.fallback = undefined
+    expect(NativePermissionControl({ ...uninitialized(undefined), renderAcp })).toBeNull()
+    const unverified = withRender('acp-managed')
+    expect(NativePermissionControl({ ...unverified, routes: uninitialized('acp-managed').routes })).toBeNull()
+    expect(renderAcp).not.toHaveBeenCalled()
+  })
+
+  it('forwards renderAcp to the conversation.input.permission wrapper', () => {
+    stockCalls.length = 0
+    const slots = new SlotCore()
+    const permission = 'conversation.input.permission'
+    const overlay = 'conversation.input.overlay'
+    const Native = () => null
+    const root = slots.register(
+      {
+        name: 'root',
+        children: {
+          [permission]: { kind: 'single', scope: 'session' },
+          [overlay]: { kind: 'list', scope: 'session' },
+        },
+      } as never,
+      Native,
+    )
+    const stock = slots.register(
+      { name: permission, module: '@deepseek-ai/dsh-client-ui-permission-presets' } as never,
+      Native,
+    )
+    const stockPopup = slots.register(
+      { name: overlay, id: 'command-popup', module: '@deepseek-ai/dsh-client-ui-commands' } as never,
+      Native,
+    )
+    const cleanups: (() => void)[] = []
+    const ctx = {
+      slots: Object.assign(slots, { inject: (_name: string, setup: () => () => void) => cleanups.push(setup()) }),
+    }
+    const renderAcp = vi.fn(() => null)
+    installNativePermissionControl(
+      ctx as never,
+      new ManagedAcpRouteCatalog(async () => undefined),
+      defaults,
+      () => {},
+      renderAcp,
+    )
+    const permissionCall = stockCalls.find((call) => call.slot === permission)
+    expect(permissionCall?.registrant).toBe('acp-native-permission')
+    const nativeProps = { marker: 'native-props' }
+    const wrapped = permissionCall?.wrap(Native, nativeProps) as {
+      type: unknown
+      props: Record<string, unknown>
+    }
+    expect(wrapped.type).toBe(NativePermissionControl)
+    expect(wrapped.props.Native).toBe(Native)
+    expect(wrapped.props.nativeProps).toBe(nativeProps)
+    expect(wrapped.props.renderAcp).toBe(renderAcp)
+    for (const stop of cleanups.reverse()) stop()
+    stockPopup()
+    stock()
+    root()
   })
 
   it('composes only the stock slot entries and releases them when a peer takes priority', () => {

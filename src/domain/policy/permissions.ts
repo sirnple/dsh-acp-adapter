@@ -17,7 +17,11 @@ import type {
   AcpNativeUserQuestionService,
   AcpPermissionQuestionService,
 } from './elicitation.ts'
-import { permissionQuestionTranslation, type AcpQuestionText } from '../../contract/permission-question.ts'
+import {
+  permissionQuestionTranslation,
+  type AcpApprovalCardSpec,
+  type AcpQuestionText,
+} from '../../contract/permission-question.ts'
 import { permissionCopy, type PermissionCopy } from './permission-copy.ts'
 import {
   ACP_PERMISSION_AUDIT_KIND,
@@ -687,6 +691,79 @@ function binaryApprovalOptions(options: readonly acp.PermissionOption[]):
   return { allow: allows[0]!, ...(rejects[0] === undefined ? {} : { reject: rejects[0] }) }
 }
 
+export interface NativeApprovalCardEntry {
+  readonly option: acp.PermissionOption
+  /** Stable label passed to the question service for this option. */
+  readonly submittedLabel: string
+  /** Rendered label in English; defaults to submittedLabel. */
+  readonly enLabel?: string
+  /** Rendered label in Chinese; defaults to submittedLabel. */
+  readonly zhLabel?: string
+}
+
+/**
+ * Map ACP permission options onto DSH's native approval card only when every
+ * offered decision is representable without losing scope. Pure: no RPC.
+ */
+export function nativeApprovalCardSpec(
+  entries: readonly NativeApprovalCardEntry[],
+  nativeInteractionCall = false,
+  disclosePatch = false,
+): AcpApprovalCardSpec | undefined {
+  if (nativeInteractionCall || disclosePatch) return undefined
+  const allowOnce = entries.filter((entry) => entry.option.kind === 'allow_once')
+  const allowAlways = entries.filter((entry) => entry.option.kind === 'allow_always')
+  const rejectOnce = entries.filter((entry) => entry.option.kind === 'reject_once')
+  const rejectAlways = entries.filter((entry) => entry.option.kind === 'reject_always')
+  if (
+    allowOnce.length !== 1 ||
+    allowAlways.length > 1 ||
+    rejectOnce.length > 1 ||
+    rejectAlways.length > 1 ||
+    allowOnce.length + allowAlways.length + rejectOnce.length + rejectAlways.length !== entries.length
+  )
+    return undefined
+  if (rejectAlways.length === 1 && allowAlways.length === 0) return undefined
+  const allowOnceEntry = allowOnce[0]!
+  const rejectOnceEntry = rejectOnce[0]
+  const rejectAlwaysEntry = rejectAlways[0]
+  const allowAlwaysEntry = allowAlways[0]
+  if (allowAlwaysEntry === undefined) {
+    return {
+      allow: allowOnceEntry.submittedLabel,
+      ...(rejectOnceEntry === undefined ? {} : { reject: rejectOnceEntry.submittedLabel }),
+    }
+  }
+  const enAllow = allowAlwaysEntry.enLabel ?? allowAlwaysEntry.submittedLabel
+  const zhAllow = allowAlwaysEntry.zhLabel ?? allowAlwaysEntry.submittedLabel
+  const enRejectAlways =
+    rejectAlwaysEntry === undefined ? undefined : (rejectAlwaysEntry.enLabel ?? rejectAlwaysEntry.submittedLabel)
+  const zhRejectAlways =
+    rejectAlwaysEntry === undefined ? undefined : (rejectAlwaysEntry.zhLabel ?? rejectAlwaysEntry.submittedLabel)
+  return {
+    allow: allowOnceEntry.submittedLabel,
+    ...(rejectOnceEntry === undefined ? {} : { reject: rejectOnceEntry.submittedLabel }),
+    remember: {
+      allow: allowAlwaysEntry.submittedLabel,
+      ...(rejectAlwaysEntry === undefined
+        ? rejectOnceEntry === undefined
+          ? {}
+          : { reject: rejectOnceEntry.submittedLabel }
+        : { reject: rejectAlwaysEntry.submittedLabel }),
+    },
+    rememberNote: {
+      en:
+        enRejectAlways === undefined
+          ? `Remember my choice: ${enAllow}`
+          : `Remember my choice: ${enAllow} / Reject: ${enRejectAlways}`,
+      zh:
+        zhRejectAlways === undefined
+          ? `记住我的选择：${zhAllow}`
+          : `记住我的选择：${zhAllow}；拒绝时：${zhRejectAlways}`,
+    },
+  }
+}
+
 export function createAcpNativePermissionHandler(
   deps: AcpNativePermissionBridgeDeps,
 ): (params: acp.RequestPermissionRequest, signal?: AbortSignal) => Promise<acp.RequestPermissionResponse> {
@@ -1065,13 +1142,27 @@ export function createAcpNativePermissionHandler(
       const question = render(copy)
       const labels = new Map(question.options!.map(({ label }, index) => [label, params.options[index]!]))
       const alternate = copy === permissionCopy('en') ? 'zh' : 'en'
+      const alternateQuestion = render(permissionCopy(alternate))
+      const enQuestion = copy === permissionCopy('en') ? question : alternateQuestion
+      const zhQuestion = copy === permissionCopy('en') ? alternateQuestion : question
+      const approvalCard = nativeApprovalCardSpec(
+        params.options.map((option, index) => ({
+          option,
+          submittedLabel: question.options![index]!.label,
+          enLabel: enQuestion.options![index]!.label,
+          zhLabel: zhQuestion.options![index]!.label,
+        })),
+        nativeInteractionCall,
+        Boolean(disclosePatch),
+      )
       const questionRequest = {
         agent,
         questions: [
           {
             ...question,
             id: questionId,
-            acpTranslation: permissionQuestionTranslation(alternate, question, render(permissionCopy(alternate))),
+            ...(approvalCard === undefined ? {} : { acpApprovalCard: approvalCard }),
+            acpTranslation: permissionQuestionTranslation(alternate, question, alternateQuestion),
           },
         ],
         ...(signal === undefined ? {} : { signal }),

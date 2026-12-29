@@ -612,7 +612,8 @@ export async function installInstalledProfileRegistry(
     new AcpRemoteService(ctx, {
       ...(storage && { storage }),
       createdSessions: (source) => sidecar.independentSessions?.list(source, currentProfileIdentity) ?? [],
-      selectBlankSessionModel: (id, target, authorize) => pickerDefault.selectBlank(id, target, authorize),
+      selectBlankSessionModel: (id, target, authorize, sourceSessionId) =>
+        pickerDefault.selectBlank(id, target, authorize, sourceSessionId),
       restoreHandoffSource: (id, source, target, authorize) => pickerDefault.restore(id, source, target, authorize),
       handoff: (sessionId, command, authorize, principal) =>
         handoffService.action(sessionId, command, authorize, principal),

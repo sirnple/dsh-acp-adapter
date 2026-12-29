@@ -50,6 +50,7 @@ vi.mock('@deepseek-ai/dsh-client-store', () => ({
 import {
   AcpPermissionQuestion,
   createAcpPermissionQuestionStore,
+  resolveNativeApprovalCard,
 } from '../../../src/client/ui/acp-permission-question.ts'
 
 function candidate(id: string, overrides: Record<string, unknown> = {}) {
@@ -112,6 +113,7 @@ function renderQuestion(
   chosen?: string,
   stored?: DraftState,
   language: 'en' | 'zh' = 'en',
+  renderFactorySlot?: unknown,
 ) {
   const store = storeSpec()
   const state: DraftState = stored ?? {
@@ -130,8 +132,68 @@ function renderQuestion(
     t: (key: string) => key,
     useStore: (select: (state: { byRequest: Record<string, unknown> }) => unknown) => select(state),
     actions,
+    ...(renderFactorySlot === undefined ? {} : { renderFactorySlot }),
   } as never)
   return { tree, actions, state }
+}
+
+type NativeCardProps = {
+  requestKey: string
+  title: string
+  description?: string
+  canAnswer: () => boolean
+  onAllow: () => Promise<void>
+  onReject: () => Promise<void>
+  remember?: {
+    onAllow: () => Promise<void>
+    onReject: () => Promise<void>
+  }
+}
+
+const approvalNote = {
+  en: 'Remember my choice: Always allow',
+  zh: '记住我的选择：持续允许',
+} as const
+
+function approvalSpec(overrides: Record<string, unknown> = {}) {
+  return {
+    allow: 'Allow once',
+    reject: 'Reject once',
+    remember: { allow: 'Always allow', reject: 'Reject once' },
+    rememberNote: approvalNote,
+    ...overrides,
+  }
+}
+
+function approvalQuestion(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 'acp-permission:card-1',
+    question: 'Run command?',
+    header: 'Permission request',
+    options: [{ label: 'Allow once' }, { label: 'Always allow' }, { label: 'Reject once' }],
+    acpApprovalCard: approvalSpec(),
+    ...overrides,
+  }
+}
+
+function approvalCandidate(question: Record<string, unknown>) {
+  return candidate(String(question.id), { questions: [question] })
+}
+
+function installApprovalFactory() {
+  return vi.fn(
+    (
+      _slot: string,
+      _cardProps: NativeCardProps,
+      slotOptions: { fallback: unknown },
+    ) => ({ type: 'slot', props: { fallback: slotOptions.fallback } }),
+  )
+}
+
+function firstFactoryCall(factory: ReturnType<typeof installApprovalFactory>) {
+  const call = factory.mock.calls[0]
+  expect(call).toBeDefined()
+  return call as unknown as [string, NativeCardProps, { fallback: unknown }]
 }
 
 beforeEach(() => {
@@ -406,4 +468,177 @@ it('shows localized failure feedback without exposing provider error messages', 
   expect(stateUpdates.values).toContainEqual({ slot: 1, value: true })
   expect(stateUpdates.values).toContainEqual({ slot: 0, value: false })
   expect(stateUpdates.values.map((update) => update.value)).not.toContain('provider secret detail')
+})
+
+it.each([
+  {
+    name: 'English generic header',
+    language: 'en' as const,
+    question: approvalQuestion(),
+    expectedTitle: 'Run command?',
+    expectedDescription: approvalNote.en,
+    excludedHeader: 'Permission request',
+  },
+  {
+    name: 'Chinese generic header',
+    language: 'zh' as const,
+    question: approvalQuestion({
+      acpTranslation: { language: 'zh', header: '授权请求', question: '运行命令？' },
+    }),
+    expectedTitle: '运行命令？',
+    expectedDescription: approvalNote.zh,
+    excludedHeader: '授权请求',
+  },
+  {
+    name: 'child-session title',
+    language: 'en' as const,
+    question: approvalQuestion({ header: '子会话授权: worker · a1' }),
+    expectedTitle: '子会话授权: worker · a1 · Run command?',
+    expectedDescription: approvalNote.en,
+    includedHeader: '子会话授权: worker · a1',
+  },
+])(
+  'routes a valid native approval card through renderFactorySlot and composes $name and description',
+  ({ language, question, expectedTitle, expectedDescription, excludedHeader, includedHeader }) => {
+    const pending = approvalCandidate(question)
+    const renderFactorySlot = installApprovalFactory()
+    const view = renderQuestion(pending, undefined, undefined, language, renderFactorySlot)
+    expect(renderFactorySlot).toHaveBeenCalledOnce()
+    const [slot, cardProps, slotOptions] = firstFactoryCall(renderFactorySlot)
+    expect(slot).toBe('conversation.approval.card')
+    expect(cardProps.requestKey).toBe(question.id)
+    expect(cardProps.title).toBe(expectedTitle)
+    if (excludedHeader !== undefined) {
+      expect(cardProps.title).not.toContain(excludedHeader)
+      expect(cardProps.title).not.toContain(`${excludedHeader} ·`)
+    }
+    if (includedHeader !== undefined) {
+      expect(cardProps.title).toContain(includedHeader)
+      expect(cardProps.title.startsWith(includedHeader)).toBe(true)
+    }
+    expect(cardProps.description).toBe(expectedDescription)
+    expect(cardProps.canAnswer()).toBe(true)
+    expect(slotOptions.fallback).toBeDefined()
+    expect(view.tree).toEqual({ type: 'slot', props: { fallback: slotOptions.fallback } })
+  },
+)
+
+it('submits stable labels from native approval card callbacks and clears the Host question', async () => {
+  const cases = [
+    ['onAllow', 'Allow once'],
+    ['onReject', 'Reject once'],
+    ['remember.onAllow', 'Always allow'],
+    ['remember.onReject', 'Reject once'],
+  ] as const
+  for (const [action, expectedLabel] of cases) {
+    const question = approvalQuestion({
+      acpTranslation: {
+        language: 'zh',
+        header: '授权请求',
+        question: '运行命令？',
+        labels: ['本次允许', '持续允许', '本次拒绝'],
+      },
+    })
+    const pending = approvalCandidate(question)
+    const renderFactorySlot = installApprovalFactory()
+    const view = renderQuestion(pending, undefined, undefined, 'zh', renderFactorySlot)
+    const [, cardProps] = firstFactoryCall(renderFactorySlot)
+    expect(cardProps.description).toBe(approvalNote.zh)
+    if (action === 'onAllow') await cardProps.onAllow()
+    else if (action === 'onReject') await cardProps.onReject()
+    else if (action === 'remember.onAllow') await cardProps.remember!.onAllow()
+    else await cardProps.remember!.onReject()
+    expect(pending.answer).toHaveBeenCalledExactlyOnceWith({
+      answers: [{ id: question.id, selected: [expectedLabel] }],
+    })
+    expect(pending.dismiss).not.toHaveBeenCalled()
+    expect(view.actions.clear).toHaveBeenCalledExactlyOnceWith(question.id)
+  }
+})
+
+it('dismisses instead of answering when the native card omits reject and clears the Host question', async () => {
+  const question = approvalQuestion({
+    options: [{ label: 'Allow once' }, { label: 'Always allow' }],
+    acpApprovalCard: approvalSpec({
+      reject: undefined,
+      remember: { allow: 'Always allow' },
+      rememberNote: approvalNote,
+    }),
+  })
+  expect(resolveNativeApprovalCard(question, 'en')).toMatchObject({
+    allow: 'Allow once',
+    description: approvalNote.en,
+    remember: { allow: 'Always allow' },
+  })
+  expect(resolveNativeApprovalCard(question, 'en')?.reject).toBeUndefined()
+  expect(resolveNativeApprovalCard(question, 'en')?.remember?.reject).toBeUndefined()
+  const pending = approvalCandidate(question)
+  const renderFactorySlot = installApprovalFactory()
+  const view = renderQuestion(pending, undefined, undefined, 'en', renderFactorySlot)
+  const [, cardProps] = firstFactoryCall(renderFactorySlot)
+  await cardProps.onReject()
+  expect(pending.dismiss).toHaveBeenCalledOnce()
+  expect(pending.answer).not.toHaveBeenCalled()
+  expect(view.actions.clear).toHaveBeenCalledExactlyOnceWith(question.id)
+  await cardProps.remember!.onReject()
+  expect(pending.dismiss).toHaveBeenCalledTimes(2)
+  expect(pending.answer).not.toHaveBeenCalled()
+  expect(view.actions.clear).toHaveBeenCalledTimes(2)
+})
+
+it.each(['allow', 'reject', 'remember.allow', 'remember.reject'] as const)(
+  'does not call the approval factory when acpApprovalCard.%s is not an offered label',
+  (field) => {
+    const base = approvalSpec()
+    const spec = { ...base, remember: { ...base.remember } }
+    if (field === 'allow') spec.allow = 'Not offered'
+    else if (field === 'reject') spec.reject = 'Not offered'
+    else if (field === 'remember.allow') spec.remember.allow = 'Not offered'
+    else spec.remember.reject = 'Not offered'
+    const question = approvalQuestion({ acpApprovalCard: spec })
+    expect(resolveNativeApprovalCard(question, 'en')).toBeUndefined()
+    const pending = approvalCandidate(question)
+    const renderFactorySlot = installApprovalFactory()
+    const tree = renderQuestion(pending, undefined, undefined, 'en', renderFactorySlot).tree
+    expect(renderFactorySlot).not.toHaveBeenCalled()
+    const rendered = buttons(tree)
+    expect(
+      rendered
+        .filter((button) => button.props.role === 'radio')
+        .map((button) => button.props['aria-label']),
+    ).toEqual(['Allow once', 'Always allow', 'Reject once'])
+    expect(rendered.find((button) => button.text === 'acpQuestionSubmit')).toBeDefined()
+  },
+)
+
+it('renders PermissionQuestionSurface fallback when renderFactorySlot is not provided', () => {
+  const pending = approvalCandidate(approvalQuestion())
+  const tree = renderQuestion(pending).tree
+  const rendered = buttons(tree)
+  expect(
+    rendered
+      .filter((button) => button.props.role === 'radio')
+      .map((button) => button.props['aria-label']),
+  ).toEqual(['Allow once', 'Always allow', 'Reject once'])
+  expect(rendered.find((button) => button.text === 'acpQuestionSubmit')).toBeDefined()
+})
+
+it('renders PermissionQuestionSurface fallback without invoking the factory when acpApprovalCard is absent', () => {
+  const question = {
+    id: 'acp-permission:no-card',
+    question: 'Run command?',
+    header: 'Permission request',
+    options: [{ label: 'Allow once' }, { label: 'Always allow' }, { label: 'Reject once' }],
+  }
+  const pending = approvalCandidate(question)
+  const renderFactorySlot = installApprovalFactory()
+  const tree = renderQuestion(pending, undefined, undefined, 'en', renderFactorySlot).tree
+  expect(renderFactorySlot).not.toHaveBeenCalled()
+  const rendered = buttons(tree)
+  expect(
+    rendered
+      .filter((button) => button.props.role === 'radio')
+      .map((button) => button.props['aria-label']),
+  ).toEqual(['Allow once', 'Always allow', 'Reject once'])
+  expect(rendered.find((button) => button.text === 'acpQuestionSubmit')).toBeDefined()
 })

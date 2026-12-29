@@ -134,17 +134,26 @@ export class AcpRemoteService extends TypertRemoteService {
 
   /** Apply a model only to the independent blank session selected by the user. */
   @Remote({ resources: { session: (id) => SessionId(id) } })
-  async selectBlankSessionModel(id: string, target: AcpHandoffTarget): Promise<void> {
+  async selectBlankSessionModel(id: string, target: AcpHandoffTarget, sourceSessionId?: string): Promise<void> {
     validateSessionId(id)
     const principal = principalOf(this.ctx.invocation)
     const authorize = () => {
       if (!this.access.sessionActionAllowed(id, principal, 'session/selectModel'))
         throw acpRemoteFailure('user-rejected', 'Selecting the destination model requires access to the session.')
     }
+    const sourceId = typeof sourceSessionId === 'string' && sourceSessionId.length > 0 ? sourceSessionId : undefined
+    if (sourceId !== undefined) {
+      validateSessionId(sourceId)
+      if (!this.access.sessionActionAllowed(sourceId, principal, 'session/events'))
+        throw acpRemoteFailure(
+          'user-rejected',
+          'Copying permissions from the source session requires access to that session.',
+        )
+    }
     authorize()
     if (!this.resolved.selectBlankSessionModel)
       throw acpRemoteFailure('config', 'Session model selection is unavailable.')
-    await this.resolved.selectBlankSessionModel(id, target, authorize)
+    await this.resolved.selectBlankSessionModel(id, target, authorize, sourceId)
   }
 
   /** Restore the session after a provisional native cross-provider choice. */

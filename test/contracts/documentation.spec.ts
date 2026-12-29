@@ -82,7 +82,8 @@ describe('public documentation contract', () => {
     const installSpecs = (guide: string) =>
       [...guide.matchAll(/@sirnple\/dsh-acp-adapter@([\w.-]+)/g)].map((match) => match[1]).sort()
     expect(installSpecs(zh)).toEqual(installSpecs(en))
-    expect(installSpecs(zh).length).toBeGreaterThanOrEqual(2)
+    // The fork publishes one compatible RC installation row at a time.
+    expect(installSpecs(zh).length).toBeGreaterThanOrEqual(1)
     for (const spec of installSpecs(zh)) expect(spec).toMatch(/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/)
     expect(zh).toContain('插件 → 添加插件')
     expect(zh).toContain('显示预发布版本')
@@ -130,9 +131,7 @@ describe('public documentation contract', () => {
       ...globSync('.agents/skills/*/SKILL.md', { cwd: rootPath }).map((path) => path.replaceAll('\\', '/')),
     ]) {
       for (const link of documentationLinks(path)) {
-        const githubBlob = link.match(
-          /^https:\/\/github\.com\/zaimokuza-yoshiteru\/dsh-acp-adapter\/blob\/main\/([^?#]+)/,
-        )
+        const githubBlob = link.match(/^https:\/\/github\.com\/sirnple\/dsh-acp-adapter\/blob\/main\/([^?#]+)/)
         if (githubBlob) {
           const repoTarget = decodeURIComponent(githubBlob[1]!)
           expect(existsSync(resolve(rootPath, repoTarget)), `${path} -> ${link}`).toBe(true)

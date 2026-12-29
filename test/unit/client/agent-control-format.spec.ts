@@ -11,6 +11,8 @@ import {
   lastSuccessfulModelChoice,
   primaryAgentControlGroup,
   firstTurnIntentKey,
+  nativePermissionPresetOf,
+  nativePermissionPresetLabel,
 } from '../../../src/client/ui/agent-session-controls.ts'
 import type { AcpAgentSessionSnapshotView } from '../../../src/client/data/acp-remote.ts'
 import { createComposerReview } from '../../../src/client/data/stores/composer-review.ts'
@@ -267,7 +269,7 @@ describe('ACP Agent control presentation', () => {
     const discovery = snapshot({ preselection: true, freshness: 'stale', configOptions: [permission] })
     const primary = primaryAgentControlGroup(agentControlMenuGroups(discovery, t))
     expect(primary?.choices.map((choice) => [choice.label, choice.disabled])).toEqual([
-      ['Ask before use', false],
+      ['permissionPresetDefault:{}', false],
       ['Allow edits', false],
     ])
     expect(agentControlFooter(discovery, t)).toEqual([])
@@ -293,7 +295,7 @@ describe('ACP Agent control presentation', () => {
     ]
     for (const option of unrelated) {
       const groups = agentControlMenuGroups(snapshot({ configOptions: [option] }), t)
-      expect(primaryAgentControlGroup(groups)).toMatchObject({ id: 'mode', current: 'Plan' })
+      expect(primaryAgentControlGroup(groups)).toMatchObject({ id: 'mode', current: 'permissionPresetReadOnly:{}' })
       expect(groups.map((group) => group.kind)).toEqual(option.type === 'boolean' ? ['mode', 'config'] : ['mode'])
     }
   })
@@ -328,7 +330,7 @@ describe('ACP Agent control presentation', () => {
       [true],
       [true, true],
     ])
-    expect(agentControlLabel(value, t)).toBe('agentControlTitle:{} · Auto review')
+    expect(agentControlLabel(value, t)).toBe('agentControlTitle:{} · permissionPresetReadOnly:{}')
     expect(
       agentControlMenuGroups({ ...value, modeWritable: false }, t).every((group) =>
         group.choices.every((choice) => choice.disabled),
@@ -359,7 +361,7 @@ describe('ACP Agent control presentation', () => {
     })
     for (const dictionary of [en, zh]) {
       const t = (key: keyof typeof zh) => dictionary[key]
-      expect(agentControlLabel(value, t)).toBe(`${dictionary.agentControlTitle} · Plan`)
+      expect(agentControlLabel(value, t)).toBe(`${dictionary.agentControlTitle} · ${dictionary.permissionPresetReadOnly}`)
       expect(agentControlMenuGroups(value, t).map(({ kind }) => kind)).toEqual(['mode'])
     }
   })
@@ -420,21 +422,18 @@ describe('ACP Agent control presentation', () => {
       contextUsage: null,
       note: null,
     }
-    expect(agentControlLabel(value, (key) => key)).toBe('agentControlTitle · Plan')
+    expect(agentControlLabel(value, (key) => key)).toBe('agentControlTitle · permissionPresetReadOnly')
     expect(
       agentControlLabel({ ...value, modes: [{ id: 'code', name: 'Code' }], currentModeId: 'code' }, (key) => key),
-    ).toBe('agentControlTitle · Plan')
+    ).toBe('agentControlTitle · permissionPresetReadOnly')
   })
 
-  it('shows Agent mode separately from DSH permissions and context/cumulative cost', () => {
+  it('shows Agent mode without context usage or cumulative cost in the control footer', () => {
     const value = snapshot({
       contextUsage: { used: 12, size: 100, percent: 12, cost: { amount: 0.42, currency: 'USD' } },
     })
-    expect(agentControlLabel(value, t)).toBe('agentControlTitle:{} · Plan')
-    expect(agentControlFooter(value, t).map((item) => item.text)).toEqual([
-      'agentContextUsage:{"used":"0.012k","size":"0.1k","percent":12}',
-      'agentSessionCost:{"amount":0.42,"currency":"USD"}',
-    ])
+    expect(agentControlLabel(value, t)).toBe('agentControlTitle:{} · permissionPresetReadOnly:{}')
+    expect(agentControlFooter(value, t)).toEqual([])
   })
 
   it('localizes adapter-owned boolean and fallback labels while preserving Agent names', () => {
@@ -476,9 +475,14 @@ describe('ACP Agent control presentation', () => {
     expect(formatContextTokenCount(1_250_000)).toBe('1.3m')
   })
 
-  it('marks stale last-reported state and omits cost when Agent did not report it', () => {
+  it('marks stale last-reported state without context usage or cost footer entries', () => {
     const value = snapshot({ freshness: 'stale', contextUsage: { used: 1, size: 2, percent: 50, cost: null } })
-    expect(agentControlFooter(value, t).map((item) => item.id)).toEqual(['context-usage', 'stale'])
+    expect(agentControlFooter(value, t).map((item) => item.id)).toEqual(['stale'])
+    const withCost = snapshot({
+      freshness: 'stale',
+      contextUsage: { used: 1, size: 2, percent: 50, cost: { amount: 0.42, currency: 'USD' } },
+    })
+    expect(agentControlFooter(withCost, t).map((item) => item.id)).toEqual(['stale'])
   })
 
   it('prefers configOptions.mode over the duplicate legacy modes roster', () => {
@@ -600,4 +604,212 @@ describe('ACP Agent control presentation', () => {
       ])
     },
   )
+
+  it('normalizes Agent permission values onto native presets and localizes every preset label', () => {
+    for (const [value, expected] of [
+      ['default', 'default'],
+      ['standard', 'default'],
+      ['ask', 'default'],
+      ['acceptEdits', 'workspace-write'],
+      ['accept-edits', 'workspace-write'],
+      ['workspaceWrite', 'workspace-write'],
+      ['code', 'workspace-write'],
+      ['build', 'workspace-write'],
+      ['auto', 'auto'],
+      ['autoApprove', 'auto'],
+      ['smart', 'auto'],
+      ['plan', 'read-only'],
+      ['read-only', 'read-only'],
+      ['bypassPermissions', 'danger-full-access'],
+      ['yolo', 'danger-full-access'],
+      ['dontAsk', 'danger-full-access'],
+      ['fullAccess', 'danger-full-access'],
+      ['danger-full-access', 'danger-full-access'],
+      ['custom-mode', undefined],
+    ] as const) {
+      expect(nativePermissionPresetOf(value)).toBe(expected)
+    }
+    expect(nativePermissionPresetOf(undefined)).toBeUndefined()
+    expect(nativePermissionPresetOf(true)).toBeUndefined()
+    const presets = ['default', 'workspace-write', 'auto', 'danger-full-access', 'read-only'] as const
+    expect(presets.map((preset) => nativePermissionPresetLabel(preset, (key) => zh[key]))).toEqual([
+      '默认',
+      '工作区内修改',
+      '自动审查',
+      '完全权限',
+      '仅可查看',
+    ])
+    expect(presets.map((preset) => nativePermissionPresetLabel(preset, (key) => en[key]))).toEqual([
+      'Default',
+      'Workspace Write',
+      'Auto review',
+      'Full access',
+      'Read Only',
+    ])
+  })
+
+  it('maps Antigravity default, acceptEdits, auto and plan modes to localized presets and omits descriptions', () => {
+    const value = snapshot({
+      profileId: 'antigravity',
+      modes: [],
+      currentModeId: null,
+      configOptions: [
+        {
+          type: 'select',
+          id: 'mode',
+          name: 'Mode',
+          category: 'mode',
+          currentValue: 'acceptEdits',
+          options: [
+            { value: 'default', name: 'Default', description: 'Use the default permission mode' },
+            { value: 'acceptEdits', name: 'Accept edits', description: 'Edit files in the workspace' },
+            { value: 'auto', name: 'Auto', description: 'Review automatically' },
+            { value: 'plan', name: 'Plan', description: 'Read only planning' },
+          ],
+        },
+      ],
+    })
+    const zhGroup = agentControlMenuGroups(value, (key) => zh[key])[0]!
+    expect(zhGroup.choices.map((choice) => choice.label)).toEqual(['默认', '工作区内修改', '自动审查', '仅可查看'])
+    expect(zhGroup.choices.every((choice) => !Object.hasOwn(choice, 'description'))).toBe(true)
+    expect(zhGroup.current).toBe('工作区内修改')
+    const enGroup = agentControlMenuGroups(value, (key) => en[key])[0]!
+    expect(enGroup.choices.map((choice) => choice.label)).toEqual([
+      'Default',
+      'Workspace Write',
+      'Auto review',
+      'Read Only',
+    ])
+    expect(enGroup.choices.every((choice) => !Object.hasOwn(choice, 'description'))).toBe(true)
+    expect(enGroup.current).toBe('Workspace Write')
+  })
+
+  it.each(['bypassPermissions', 'yolo', 'dontAsk'] as const)(
+    'maps %s to the localized full-access preset',
+    (mode) => {
+      const value = snapshot({
+        modes: [],
+        currentModeId: null,
+        configOptions: [
+          {
+            type: 'select',
+            id: 'permission_mode',
+            name: 'Permissions',
+            currentValue: mode,
+            options: [{ value: mode, name: 'Vendor full access', description: 'Vendor description' }],
+          },
+        ],
+      })
+      const zhGroup = agentControlMenuGroups(value, (key) => zh[key])[0]!
+      expect(zhGroup.choices.map((choice) => choice.label)).toEqual(['完全权限'])
+      expect(zhGroup.choices[0]).not.toHaveProperty('description')
+      expect(zhGroup.current).toBe('完全权限')
+      const enGroup = agentControlMenuGroups(value, (key) => en[key])[0]!
+      expect(enGroup.choices.map((choice) => choice.label)).toEqual(['Full access'])
+      expect(enGroup.choices[0]).not.toHaveProperty('description')
+      expect(enGroup.current).toBe('Full access')
+    },
+  )
+
+  it('keeps original labels and descriptions when two choices collide on one native preset', () => {
+    const value = snapshot({
+      configOptions: [
+        {
+          type: 'select',
+          id: 'mode',
+          name: 'Mode',
+          category: 'mode',
+          currentValue: 'plan',
+          options: [
+            { value: 'plan', name: 'Plan', description: 'Plan description' },
+            { value: 'read-only', name: 'Read only', description: 'Read-only description' },
+          ],
+        },
+      ],
+    })
+    for (const dictionary of [zh, en]) {
+      const group = agentControlMenuGroups(value, (key) => dictionary[key])[0]!
+      expect(group.choices.map((choice) => choice.label)).toEqual(['Plan', 'Read only'])
+      expect(group.choices.map((choice) => choice.description)).toEqual(['Plan description', 'Read-only description'])
+      expect(group.current).toBe('Plan')
+    }
+  })
+
+  it('preserves unknown custom modes with their descriptions while mapping known siblings', () => {
+    const value = snapshot({
+      configOptions: [
+        {
+          type: 'select',
+          id: 'mode',
+          name: 'Mode',
+          category: 'mode',
+          currentValue: 'turbo',
+          options: [
+            { value: 'turbo', name: 'Turbo mode', description: 'Vendor custom mode' },
+            { value: 'default', name: 'Default', description: 'Vendor default description' },
+          ],
+        },
+      ],
+    })
+    for (const dictionary of [zh, en]) {
+      const group = agentControlMenuGroups(value, (key) => dictionary[key])[0]!
+      expect(group.choices[0]).toMatchObject({ label: 'Turbo mode', description: 'Vendor custom mode' })
+      expect(group.choices[1]?.label).toBe(dictionary.permissionPresetDefault)
+      expect(group.choices[1]).not.toHaveProperty('description')
+      expect(group.current).toBe('Turbo mode')
+    }
+  })
+
+  it.each(['Mode', 'Session Mode', 'Permissions'] as const)(
+    'localizes the generic group name %s',
+    (name) => {
+      const id = name === 'Permissions' ? 'permission_mode' : 'mode'
+      const value = snapshot({
+        modes: [],
+        currentModeId: null,
+        configOptions: [
+          {
+            type: 'select',
+            id,
+            name,
+            ...(name === 'Session Mode' ? { category: 'mode' } : {}),
+            currentValue: 'plan',
+            options: [{ value: 'plan', name: 'Plan' }],
+          },
+        ],
+      })
+      for (const dictionary of [zh, en]) {
+        const group = agentControlMenuGroups(value, (key) => dictionary[key]).find(
+          (candidate) => candidate.id === `config:${id}`,
+        )!
+        expect(group.name).toBe(dictionary.agentControlMode)
+      }
+    },
+  )
+
+  it('leaves non-permission config groups untouched', () => {
+    const value = snapshot({
+      modes: [],
+      currentModeId: null,
+      configOptions: [
+        {
+          type: 'select',
+          id: 'display',
+          name: 'Permissions',
+          currentValue: 'plan',
+          options: [{ value: 'plan', name: 'Plan', description: 'Vendor display description' }],
+        },
+      ],
+    })
+    for (const dictionary of [zh, en]) {
+      const groups = agentControlMenuGroups(value, (key) => dictionary[key])
+      expect(groups).toHaveLength(1)
+      expect(groups[0]?.name).toBe('Permissions')
+      expect(groups[0]?.current).toBe('Plan')
+      expect(groups[0]?.choices[0]).toMatchObject({
+        label: 'Plan',
+        description: 'Vendor display description',
+      })
+    }
+  })
 })

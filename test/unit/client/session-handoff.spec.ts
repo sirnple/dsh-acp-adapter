@@ -291,3 +291,60 @@ it('accepts the saved revision after a host mismatch only for the same unsent ed
     expect(savedHandoffRevision({ ...saved, ...update }, draft.id, draft)).toBeUndefined()
   }
 })
+
+it('persists dismissing an interrupted notice so a remount stops showing it', async () => {
+  let phase: AcpHandoffView['phase'] = 'interrupted'
+  const request = vi.fn<HandoffRequest>(async (_session, command) => {
+    if (command.kind === 'cancel') phase = 'cancelled'
+    return success({ ...draft, phase, document: '', instruction: '', allowHistory: false })
+  })
+  const client = new SessionHandoffClient(request, vi.fn())
+  const { HandoffDock } = await import('../../../src/client/ui/SessionHandoff.ts')
+  const mountDock = (target: SessionHandoffClient) => () =>
+    HandoffDock({
+      client: target,
+      sessionId: 'source',
+      useAccess: () => true,
+      useSessions: () => false,
+      access: () => ({ getSnapshot: () => true, subscribe: () => () => {} }),
+      useSessionRetainInfo: () => true,
+      t: (key: string) => key,
+    } as never)
+  type Node = { props?: { children?: unknown; onClick?: () => void } } | string | null | undefined | false
+  const collect = (node: Node, texts: string[] = []): string[] => {
+    if (typeof node === 'string') {
+      texts.push(node)
+      return texts
+    }
+    if (!node || typeof node !== 'object') return texts
+    const children = node.props?.children
+    for (const child of Array.isArray(children) ? children : [children]) collect(child as Node, texts)
+    return texts
+  }
+  const findDismiss = (node: Node): { props?: { children?: unknown; onClick?: () => void } } | undefined => {
+    if (!node || typeof node !== 'object') return undefined
+    if (node.props?.children === 'crossBackendDismiss' && typeof node.props.onClick === 'function') return node
+    const children = node.props?.children
+    for (const child of Array.isArray(children) ? children : [children]) {
+      const found = findDismiss(child as Node)
+      if (found) return found
+    }
+    return undefined
+  }
+  const dock = mountDock(client)
+  await client.refresh('source')
+  const tree = dock() as unknown as Node
+  expect(collect(tree)).toContain('handoffInterrupted')
+  const dismiss = findDismiss(tree)
+  expect(dismiss).toBeDefined()
+  dismiss!.props!.onClick!()
+  await vi.waitFor(() => expect(client.get('source')?.phase).toBe('cancelled'))
+  expect(request).toHaveBeenLastCalledWith('source', { kind: 'cancel', id: 'operation' })
+  expect(dock()).toBeNull()
+  // A fresh client and dock after remount read the persisted cancelled record from the Host.
+  const remounted = new SessionHandoffClient(request, vi.fn())
+  await remounted.refresh('source')
+  expect(remounted.get('source')?.phase).toBe('cancelled')
+  expect(collect(mountDock(remounted)() as unknown as Node)).not.toContain('handoffInterrupted')
+  expect(mountDock(remounted)()).toBeNull()
+})

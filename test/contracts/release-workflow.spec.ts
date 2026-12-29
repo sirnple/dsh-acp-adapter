@@ -36,7 +36,7 @@ describe('npm release contract', () => {
   ])('routes release %s to %s', (version, distTag) => {
     const output = verifyRelease(version)
     expect(output).toContain(`dist-tag=${distTag}\n`)
-    expect(output).toContain(`tarball=zaimokuza-dsh-acp-adapter-${version}.tgz`)
+    expect(output).toContain(`tarball=sirnple-dsh-acp-adapter-${version}.tgz`)
   })
 
   it('blocks local source dependencies from publishing', () => {

@@ -920,3 +920,85 @@ it('does not queue a second first input if the destination advances during deliv
   expect(f.store.readHandoff(id, f.id)?.phase).toBe('draft')
   expect(await f.service.historyFor(id)).toBeUndefined()
 })
+
+async function interruptedAfterRecovery() {
+  const f = fixture()
+  await f.begin()
+  f.source.finish('generated summary')
+  const draft = (await f.service.action('original', { kind: 'status' }, f.allow))!
+  const destination = draft.destinationSessionId!
+  const record = f.store.readHandoff('original', f.id)!
+  // The durable shape left when a queued delivery is interrupted after recovery.
+  f.store.writeHandoff({ ...record, phase: 'interrupted', allowHistory: false })
+  return { ...f, destination, child: f.sessions.get(destination)! }
+}
+
+it.each(['source', 'destination'] as const)(
+  'persists dismissal when an interrupted handoff is cancelled from its %s',
+  async (caller) => {
+    const f = await interruptedAfterRecovery()
+    const session = caller === 'source' ? 'original' : f.destination
+    const cancelled = await f.mount().action(session, { kind: 'cancel', id: f.id }, f.allow)
+    expect(cancelled).toMatchObject({ phase: 'cancelled', document: '', instruction: '', allowHistory: false })
+    expect(f.store.readHandoff(session, f.id)).toMatchObject({
+      phase: 'cancelled',
+      document: '',
+      instruction: '',
+      allowHistory: false,
+    })
+    expect(await f.mount().action(session, { kind: 'status', id: f.id }, f.allow)).toMatchObject({
+      phase: 'cancelled',
+      allowHistory: false,
+    })
+    expect(f.sessions.get(f.destination)!.agent.inbox.nextTurn).toEqual([])
+    expect(f.create).toHaveBeenCalledTimes(1)
+  },
+)
+
+it.each(['user message', 'completed turn'] as const)(
+  'auto-cancels a stale interrupted handoff after its destination resumes with a %s',
+  async (resume) => {
+    const f = await interruptedAfterRecovery()
+    if (resume === 'user message')
+      f.child.append('user/message', { source: { kind: 'user' }, content: [{ type: 'text', text: 'continue' }] })
+    else {
+      f.child.append('turn/start', { turn: 1 })
+      f.child.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    }
+    expect(await f.mount().action('original', { kind: 'status', id: f.id }, f.allow)).toMatchObject({
+      phase: 'cancelled',
+      allowHistory: false,
+    })
+    expect(f.store.readHandoff('original', f.id)).toMatchObject({ phase: 'cancelled', allowHistory: false })
+    expect(await f.mount().action(f.destination, { kind: 'status', id: f.id }, f.allow)).toMatchObject({
+      phase: 'cancelled',
+      allowHistory: false,
+    })
+    expect(await f.mount().historyFor(f.destination)).toBeUndefined()
+    expect(f.create).toHaveBeenCalledTimes(1)
+  },
+)
+
+it('keeps the interrupted notice while the destination has not resumed or cannot be observed', async () => {
+  const f = await interruptedAfterRecovery()
+  f.child.append('user/message', {
+    source: { kind: 'acp-handoff', part: 'delivery', operationId: f.id, automatic: true },
+    content: [{ type: 'text', text: 'delivery that never completed' }],
+  })
+  f.child.append('turn/start', { turn: 1 })
+  f.child.append('turn/end', { turn: 1, reason: { kind: 'aborted' } })
+  const read = () => f.mount().action('original', { kind: 'status', id: f.id }, f.allow)
+  expect(await read()).toMatchObject({ phase: 'interrupted', allowHistory: false })
+  expect(f.store.readHandoff('original', f.id)?.phase).toBe('interrupted')
+  // An observation failure must leave the durable notice untouched instead of rejecting status.
+  const destination = f.sessions.get(f.destination)!
+  f.sessions.delete(f.destination)
+  expect(await read()).toMatchObject({ phase: 'interrupted', allowHistory: false })
+  expect(f.store.readHandoff('original', f.id)?.phase).toBe('interrupted')
+  // An explicitly unavailable destination never regains history through this cleanup.
+  f.sessions.set(f.destination, destination)
+  f.store.writeHandoff({ ...f.store.readHandoff('original', f.id)!, destinationUnavailable: true })
+  f.child.append('turn/end', { turn: 2, reason: { kind: 'completed' } })
+  expect(await read()).toMatchObject({ phase: 'interrupted' })
+  expect(f.store.readHandoff('original', f.id)?.phase).toBe('interrupted')
+})

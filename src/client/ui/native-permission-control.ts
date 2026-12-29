@@ -13,6 +13,7 @@ type Props = {
   nativeProps: EntryProps
   routes: ManagedAcpRouteCatalog
   defaults: ComposerDefaultProvider
+  renderAcp?: ((nativeProps: EntryProps) => ReactNode) | undefined
 }
 
 type Visibility = 'native' | 'acp' | 'pending' | 'unverified'
@@ -38,7 +39,10 @@ function usePermissionRoute({ nativeProps, routes, defaults }: Props): Visibilit
 }
 
 export function NativePermissionControl(props: Props): ReactNode {
-  return usePermissionRoute(props) === 'native' ? h(props.Native, props.nativeProps) : null
+  const route = usePermissionRoute(props)
+  if (route === 'native') return h(props.Native, props.nativeProps)
+  if (route === 'acp' && props.renderAcp !== undefined) return props.renderAcp(props.nativeProps)
+  return null
 }
 
 /** Public session popup state and cancellation interface supplied by DSH's command-popup entry. */
@@ -71,6 +75,7 @@ export function installNativePermissionControl(
   routes: ManagedAcpRouteCatalog,
   defaults: ComposerDefaultProvider,
   explain: () => void,
+  renderAcp?: (nativeProps: EntryProps) => ReactNode,
 ): void {
   const surfaces = [
     {
@@ -89,7 +94,14 @@ export function installNativePermissionControl(
   for (const { slot, module, id, render } of surfaces) {
     const registrant = 'acp-' + (id ?? 'native-permission')
     composeStockSlot(ctx, slot, module, { id }, registrant, (Native, nativeProps) =>
-      h(render, { Native, nativeProps, routes, defaults, explain }),
+      h(render, {
+        Native,
+        nativeProps,
+        routes,
+        defaults,
+        explain,
+        ...(renderAcp === undefined ? {} : { renderAcp }),
+      }),
     )
   }
 }

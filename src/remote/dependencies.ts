@@ -77,7 +77,12 @@ export interface AcpRemoteServiceDeps {
   /** Returns only allowlisted review facts from the current session’s durable ledger. */
   recentApprovalReviews?: (sessionId: string, beforeSeq?: number) => Promise<AcpReviewHistoryPage>
   createdSessions?: (source: string) => readonly AcpCreatedAgentSession[]
-  selectBlankSessionModel?: (id: string, target: AcpHandoffTarget, authorize: () => void) => Promise<void>
+  selectBlankSessionModel?: (
+    id: string,
+    target: AcpHandoffTarget,
+    authorize: () => void,
+    sourceSessionId?: string,
+  ) => Promise<void>
   restoreHandoffSource?: (
     id: string,
     source: AcpHandoffTarget,

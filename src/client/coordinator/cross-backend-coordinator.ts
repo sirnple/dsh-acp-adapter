@@ -745,7 +745,7 @@ export class CrossBackendCoordinator {
         if (!(await this.verifyTicket(ticket.key))) return withdrawn
         try {
           // This choice belongs only to the new conversation. The native picker RPC also saves the profile default.
-          const result = await remote.dshAcp.selectBlankSessionModel(sessionId, selection)
+          const result = await remote.dshAcp.selectBlankSessionModel(sessionId, selection, ticket.sourceSessionId)
           if (!result.ok && result.error.code === 'session/model-unavailable' && current()) {
             const catalog = await remote.models.catalog().catch(() => undefined)
             if (

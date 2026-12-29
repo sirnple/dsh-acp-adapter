@@ -21,10 +21,29 @@ interface AcpQuestionTranslation {
   readonly labels?: readonly string[]
 }
 
+/** Lossless mapping of an ACP permission request onto DSH's native approval card. */
+export interface AcpApprovalCardSpec {
+  /** Stable option label submitted when the user clicks Allow once. */
+  readonly allow: string
+  /** Stable option label submitted when the user clicks Reject; omitted means dismiss/cancel. */
+  readonly reject?: string
+  /** Present when the native "Remember my choice" checkbox maps to an allow_always option. */
+  readonly remember?: {
+    readonly allow: string
+    readonly reject?: string
+  }
+  /** Localized concise note explaining what checking "Remember my choice" grants. */
+  readonly rememberNote?: {
+    readonly en: string
+    readonly zh: string
+  }
+}
+
 export interface AcpQuestionItem extends AcpQuestionText {
   readonly id: string
   readonly multiSelect?: boolean
   readonly acpTranslation?: AcpQuestionTranslation
+  readonly acpApprovalCard?: AcpApprovalCardSpec
 }
 
 // Native RC.5 requires a complete fallback string. Carry changed portions of large localized

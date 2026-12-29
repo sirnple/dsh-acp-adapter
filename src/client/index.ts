@@ -26,7 +26,6 @@ import {
   isConversationRetained,
   openSubagentAside,
 } from './coordinator/native-session-navigation.ts'
-import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import { AcpActivityNode } from './ui/AcpActivityNode.ts'
 import { installStatsSupport } from './ui/statistics.ts'
@@ -61,7 +60,7 @@ import { AcpNativeForkRecovery } from './ui/AcpNativeForkRecovery.ts'
 import { AccountPlanControl } from './ui/AccountPlanControl.ts'
 import { accountRevision } from './ui/account-query.ts'
 import { createComposerReview, createComposerSnapshot } from './data/stores/composer-review.ts'
-import { MountedAcpAgentControl } from './ui/AcpAgentControl.ts'
+import { createAcpPermissionRenderer } from './ui/native-permission-render.ts'
 import {
   AcpExternalSubagentComposer,
   followExternalSubagentRecords,
@@ -94,6 +93,7 @@ import { AcpAuditNavigation, auditAccessCurrent } from './ui/audit-view-visibili
 import { createAcpJsonStringWrapping, type AcpJsonStringWrapping } from './ui/json-tree.ts'
 import { en, zh } from './ui/locales.ts'
 import type { AcpRemoteLike, AcpRecoveryView } from './data/acp-remote.ts'
+import type { AcpSessionApprovalReviewView } from '../contract/remote.ts'
 import type { ISessions } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { IWorkspaces } from '@deepseek-ai/dsh-api-workspace-controller/client'
@@ -144,6 +144,13 @@ const forkOutcomes: Readonly<Record<NativeForkFailure, AcpUiOutcome>> = {
 async function registerUi(ctx: ClientContext): Promise<void> {
   const navigation = new ConversationNavigation(ctx)
   const acpRemote: AcpRemoteLike = ctx.remote.dshAcp
+  // Cordis returns a fresh context-bound service proxy on every property read.
+  // Capture the transport and locale seats once so composer keystrokes do not
+  // change the identity of the Agent control's stream effect dependencies.
+  const remoteStreamFactory = ctx.remote
+  const acpActivityTranslate = ctx.locale.bind('acpActivity')
+  const conversationTranslate = ctx.locale.bind('conversation')
+  const nativeStopLabel = () => conversationTranslate('input.stop')
   const settingsScope = ctx.configForms.get<AcpSettings>(ACP_SETTINGS_NS)
   const sessionAccessSource: SessionAccessSource = (sessionId, action) => {
     // Host and Client merge different RemoteAccess faces into Cordis Context.
@@ -839,6 +846,15 @@ async function registerUi(ctx: ClientContext): Promise<void> {
     }
     return state
   }
+  const reviewPublishers = new Map<SessionId, (provider: string, view: AcpSessionApprovalReviewView) => () => void>()
+  const publishReviewFor = (sessionId: SessionId) => {
+    let publish = reviewPublishers.get(sessionId)
+    if (publish === undefined) {
+      publish = (provider, view) => forComposer(sessionId).review.publish(provider, view)
+      reviewPublishers.set(sessionId, publish)
+    }
+    return publish
+  }
   ctx.slots.inject('conversation.chat.user-actions', () =>
     ctx.slots.register(
       {
@@ -902,31 +918,24 @@ async function registerUi(ctx: ClientContext): Promise<void> {
       AccountPlanControl,
     ),
   )
-  installNativePermissionControl(ctx, managedRoutes, composerDefault, () => feedback.report('agent-permission-mode'))
-  ctx.slots.inject('conversation.input.left', () =>
-    ctx.slots.register(
-      {
-        name: 'conversation.input.left',
-        id: 'dsh-acp-agent-control',
-        order: 80,
-        locale: 'acpActivity',
-        inject: (sessionId) => ({
-          publishReview: forComposer(sessionId).review.publish,
-          remote: acpRemote,
-          sessionAccessSource,
-          streamFactory: ctx.remote,
-          hooks: {
-            routeOwnership: managedRoutes.store,
-            agentSettings: settingsScope,
-          },
-          nativeStopLabel: () => ctx.locale.bind('conversation')('input.stop'),
-          feedback,
-          getDefaultSelection,
-          ...composerDefault,
-        }),
-      },
-      MountedAcpAgentControl,
-    ),
+  installNativePermissionControl(
+    ctx,
+    managedRoutes,
+    composerDefault,
+    () => feedback.report('agent-permission-mode'),
+    createAcpPermissionRenderer({
+      routes: managedRoutes,
+      settingsScope,
+      remote: acpRemote,
+      streamFactory: remoteStreamFactory,
+      t: acpActivityTranslate,
+      publishReviewFor,
+      sessionAccessSource,
+      nativeStopLabel,
+      feedback,
+      getDefaultSelection,
+      composerDefault,
+    }),
   )
 }
 

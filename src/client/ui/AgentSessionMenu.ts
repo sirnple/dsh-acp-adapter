@@ -1,8 +1,8 @@
-import { createElement as h, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createElement as h, useLayoutEffect, useRef, useState } from 'react'
 import type { FocusEvent, ReactNode } from 'react'
 import {
-  IconChevronDownOutlineMedium,
   IconCheckOutlineMedium,
+  IconChevronDownOutlineRegular,
   IconCodeOutlineMedium,
   IconEnhanceOutlineMedium,
   IconGaugeOutlineMedium,
@@ -10,27 +10,40 @@ import {
   IconQuestionOutlineMedium,
   IconRefreshOutlineMedium,
   IconSlidersTwoOutlineMedium,
-  IconTerminalOutlineMedium,
   IconWarningTriangleOutlineMedium,
   Menu,
+  PermissionIconAutoReviewMedium,
+  PermissionIconAutoReviewRegular,
+  PermissionIconFullAccessMedium,
+  PermissionIconFullAccessRegular,
+  PermissionIconReadOnlyMedium,
+  PermissionIconReadOnlyRegular,
+  PermissionIconWorkspaceWriteMedium,
+  PermissionIconWorkspaceWriteRegular,
   Tooltip,
-  focusWithoutRing,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import {
   agentControlSummary,
   bypassChoice,
   expandedAgentControlGroups,
+  nativePermissionPresetOf,
+  permissionGroup,
   showAgentToggleName,
 } from './agent-session-controls.ts'
-import type { AgentControlChoice, AgentControlGroup, AgentControlTranslate } from './agent-session-controls.ts'
+import type {
+  AgentControlChoice,
+  AgentControlGroup,
+  AgentControlTranslate,
+  NativePermissionPreset,
+} from './agent-session-controls.ts'
 import { adapterPackage } from './portal-scope.ts'
 import css from './AcpAgentControl.module.css'
 import type { AcpNativeCommandDirectory } from '../../contract/remote.ts'
-import { NativeCommandDirectory } from './NativeCommandDirectory.ts'
 
 type Props = {
   readonly groups: readonly AgentControlGroup[]
+  /** @deprecated Native Agent commands are bridged to DSH's `/` menu; kept only for caller compatibility. */
   readonly nativeCommands?: AcpNativeCommandDirectory & { readonly owner: string }
   readonly footer?: readonly MenuEntry[]
   readonly label: string
@@ -53,7 +66,33 @@ type Props = {
 }
 
 /** Known ACP ids only select artwork. They never grant a permission or add a setting. */
-function controlIcon(group: AgentControlGroup | undefined, choice: AgentControlChoice | undefined, size: number) {
+function nativePermissionIcon(preset: NativePermissionPreset, size: number, surface: 'trigger' | 'menu') {
+  const medium = surface === 'trigger'
+  switch (preset) {
+    case 'read-only':
+      return h(medium ? PermissionIconReadOnlyMedium : PermissionIconReadOnlyRegular, { size })
+    case 'workspace-write':
+    case 'default':
+      return h(medium ? PermissionIconWorkspaceWriteMedium : PermissionIconWorkspaceWriteRegular, { size })
+    case 'auto':
+      return h(medium ? PermissionIconAutoReviewMedium : PermissionIconAutoReviewRegular, { size })
+    case 'danger-full-access':
+      return h(medium ? PermissionIconFullAccessMedium : PermissionIconFullAccessRegular, { size })
+  }
+}
+
+function controlIcon(
+  group: AgentControlGroup | undefined,
+  choice: AgentControlChoice | undefined,
+  size: number,
+  surface: 'trigger' | 'menu' = 'menu',
+) {
+  if (group !== undefined && (group.kind === 'mode' || permissionGroup(group))) {
+    const write = choice?.write
+    const value = write?.kind === 'mode' ? write.id : write?.value
+    const preset = nativePermissionPresetOf(value)
+    if (preset !== undefined) return nativePermissionIcon(preset, size, surface)
+  }
   if (bypassChoice(group, choice)) return h(IconWarningTriangleOutlineMedium, { size })
   const write = choice?.write
   const key = group?.kind === 'mode' ? (write?.kind === 'mode' ? write.id : write?.value) : group?.id
@@ -80,7 +119,6 @@ function controlIcon(group: AgentControlGroup | undefined, choice: AgentControlC
 /** DSH owns menu placement, keyboard navigation and the narrow single-page submenu. */
 export function AgentSessionMenu({
   groups,
-  nativeCommands,
   footer,
   label,
   agentIcon,
@@ -100,8 +138,6 @@ export function AgentSessionMenu({
   onOpenChange,
   onSelect,
 }: Props): ReactNode {
-  const [directoryConnection, setDirectoryConnection] = useState<string | null>(null)
-  useEffect(() => setDirectoryConnection(null), [nativeCommands?.connectionId])
   const anchor = useRef<HTMLButtonElement>(null)
   const [inlineOpen, setInlineOpen] = useState<string | null>(null)
   const [roomy, setRoomy] = useState(false)
@@ -148,8 +184,17 @@ export function AgentSessionMenu({
   ].join(' · ')
   const choices = new Map<string, AgentControlChoice>()
   let selectedId: string | undefined
+  const others = groups.filter((item) => item.id !== primaryGroup?.id && !inlineGroups.includes(item))
+  const hidePrimaryTitle =
+    primaryGroup !== undefined &&
+    others.length === 0 &&
+    (actions?.length ?? 0) === 0 &&
+    !primaryGroup.description
   const rows = (group: AgentControlGroup, child = false): MenuEntry[] => {
-    const result: MenuEntry[] = [{ type: 'label', id: 'setting-title', text: group.name }]
+    const result: MenuEntry[] =
+      !child && hidePrimaryTitle && group.id === primaryGroup?.id
+        ? []
+        : [{ type: 'label', id: 'setting-title', text: group.name }]
     if (group.description) result.push({ type: 'label', id: 'setting-description', text: group.description })
     group.choices.forEach((choice, index) => {
       if (choice.group !== undefined && choice.group !== group.choices[index - 1]?.group)
@@ -165,7 +210,7 @@ export function AgentSessionMenu({
           ? choice.current
             ? h(IconCheckOutlineMedium, { size: 14 })
             : null
-          : group.kind === 'mode' || bypassChoice(group, choice)
+          : group.kind === 'mode' || permissionGroup(group)
             ? controlIcon(group, choice, 14)
             : undefined,
         label: h(
@@ -184,9 +229,7 @@ export function AgentSessionMenu({
     return result
   }
   const items = primaryGroup ? rows(primaryGroup) : []
-  const others = groups.filter((item) => item.id !== primaryGroup?.id && !inlineGroups.includes(item))
-  if (primaryGroup && (others.length || nativeCommands || actions?.length))
-    items.push({ type: 'separator', id: 'settings-divider' })
+  if (primaryGroup && (others.length || actions?.length)) items.push({ type: 'separator', id: 'settings-divider' })
   for (const item of others) {
     items.push({
       id: `setting:${item.id}`,
@@ -202,8 +245,6 @@ export function AgentSessionMenu({
       ...(item.choices.length && { submenu: rows(item, true) }),
     })
   }
-  if (nativeCommands)
-    items.push({ id: 'native-commands', label: t('agentCommands'), icon: h(IconTerminalOutlineMedium, { size: 14 }) })
   for (const action of actions ?? [])
     items.push({ id: `action:${action.id}`, label: action.label, icon: h(IconRefreshOutlineMedium, { size: 14 }) })
   if (items.length === 0)
@@ -236,13 +277,6 @@ export function AgentSessionMenu({
       submenuBackLabel: t('agentControlBack'),
       onClose: () => onOpenChange(false),
       onSelect: (id: string) => {
-        if (id === 'native-commands' && nativeCommands) {
-          // The menu row unmounts before Modal captures its return-focus target.
-          if (anchor.current) focusWithoutRing(anchor.current)
-          onOpenChange(false)
-          setDirectoryConnection(nativeCommands.connectionId)
-          return
-        }
         const action = actions?.find((candidate) => `action:${candidate.id}` === id)
         if (action !== undefined) {
           onOpenChange(false)
@@ -283,9 +317,7 @@ export function AgentSessionMenu({
           h(
             'span',
             { className: css.triggerIcon, 'aria-hidden': true },
-            inlineSetting || warn
-              ? controlIcon(primaryGroup ?? summary.visible, main, 16)
-              : h(IconSlidersTwoOutlineMedium, { size: 16 }),
+            controlIcon(primaryGroup ?? summary.visible, main, 16, 'trigger'),
           ),
           !warn && agentIcon && h('span', { className: css.compactAgentIcon, 'aria-hidden': true }, agentIcon),
           h(
@@ -302,7 +334,7 @@ export function AgentSessionMenu({
               showName ? toggleLabel(secondary, ' · ') : ' · ' + secondary.current,
             ),
           secondary && summary.more > 0 && h('span', { className: css.more }, '+' + summary.more),
-          h(IconChevronDownOutlineMedium, {
+          h(IconChevronDownOutlineRegular, {
             size: 12,
             className: `${css.chevron}${open ? ` ${css.chevronOpen}` : ''}`,
           }),
@@ -310,15 +342,6 @@ export function AgentSessionMenu({
       }),
       ...(footer === undefined || footer.length === 0 ? {} : { footer }),
     }),
-    nativeCommands && directoryConnection === nativeCommands.connectionId
-      ? h(NativeCommandDirectory, {
-          key: directoryConnection,
-          directory: nativeCommands,
-          owner: nativeCommands.owner,
-          t,
-          close: () => setDirectoryConnection(null),
-        })
-      : null,
     ...inlineGroups.map((setting) =>
       h(AgentSessionMenu, {
         key: setting.id,

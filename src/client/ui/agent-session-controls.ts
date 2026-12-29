@@ -24,6 +24,60 @@ export function firstTurnIntentKey(
 export type AgentControlTranslate = (key: AcpLocaleKey, params?: Record<string, unknown>) => string
 type Translate = AgentControlTranslate
 
+export type NativePermissionPreset =
+  | 'read-only'
+  | 'workspace-write'
+  | 'auto'
+  | 'danger-full-access'
+  | 'default'
+
+/** Map Agent-reported mode values onto DSH's native permission presets. */
+export function nativePermissionPresetOf(
+  value: string | boolean | undefined,
+): NativePermissionPreset | undefined {
+  if (typeof value !== 'string') return undefined
+  switch (value.trim().toLowerCase().replace(/[\s_-]+/g, '')) {
+    case 'plan':
+    case 'readonly':
+      return 'read-only'
+    case 'acceptedits':
+    case 'workspacewrite':
+    case 'code':
+    case 'build':
+      return 'workspace-write'
+    case 'auto':
+    case 'autoapprove':
+    case 'smart':
+      return 'auto'
+    case 'bypass':
+    case 'bypasspermissions':
+    case 'yolo':
+    case 'dontask':
+    case 'fullaccess':
+    case 'unrestricted':
+    case 'dangerfullaccess':
+      return 'danger-full-access'
+    case 'default':
+    case 'standard':
+    case 'ask':
+      return 'default'
+    default:
+      return undefined
+  }
+}
+
+const nativePermissionLabelKeys: Record<NativePermissionPreset, AcpLocaleKey> = {
+  'read-only': 'permissionPresetReadOnly',
+  'workspace-write': 'permissionPresetWorkspaceWrite',
+  auto: 'permissionPresetAuto',
+  'danger-full-access': 'permissionPresetFullAccess',
+  default: 'permissionPresetDefault',
+}
+
+export function nativePermissionPresetLabel(preset: NativePermissionPreset, t: Translate): string {
+  return t(nativePermissionLabelKeys[preset])
+}
+
 export interface AgentControlChoice {
   readonly id: string
   readonly label: string
@@ -42,10 +96,15 @@ export interface AgentControlGroup {
   readonly choices: readonly AgentControlChoice[]
 }
 
-function permissionGroup(group: AgentControlGroup) {
+export function permissionGroup(group: AgentControlGroup) {
   return ['config:permission_mode', 'config:permissionmode', 'config:approval_mode', 'config:approvalmode'].includes(
     normalizeAcpConfigOptionKey(group.id),
   )
+}
+
+function permissionRawValue(choice: AgentControlChoice): string | boolean | undefined {
+  const write = choice.write
+  return write.kind === 'mode' ? write.id : write.value
 }
 
 /** Permission selectors can omit the mode category. Never infer a warning from an unrelated option. */
@@ -195,11 +254,51 @@ export function agentControlMenuGroups(
       choices,
     })
   }
-  return groups
+  return groups.map((group) => {
+    if (group.kind !== 'mode' && !permissionGroup(group)) return group
+    const presets = group.choices.map((choice) => nativePermissionPresetOf(permissionRawValue(choice)))
+    const counts = new Map<NativePermissionPreset, number>()
+    for (const preset of presets) {
+      if (preset !== undefined) counts.set(preset, (counts.get(preset) ?? 0) + 1)
+    }
+    const choices: AgentControlChoice[] = group.choices.map((choice, index) => {
+      const preset = presets[index]
+      if (preset === undefined || counts.get(preset) !== 1) return choice
+      return {
+        id: choice.id,
+        label: nativePermissionPresetLabel(preset, t),
+        ...(choice.group === undefined ? {} : { group: choice.group }),
+        current: choice.current,
+        write: choice.write,
+        disabled: choice.disabled,
+      }
+    })
+    return {
+      ...group,
+      name: /^(?:mode|session mode|permissions?|permission mode|approval mode)$/i.test(group.name.trim())
+        ? t('agentControlMode')
+        : group.name,
+      current: choices.find((choice) => choice.current)?.label ?? group.current,
+      choices,
+    }
+  })
 }
 
 export function agentControlLabel(snapshot: AcpAgentSessionSnapshotView, t: Translate): string {
-  return `${t('agentControlTitle')} · ${teamModeLabel(snapshot, t('agentControlDefault'))}`
+  const raw = teamModeLabel(snapshot, t('agentControlDefault'))
+  const choices = teamModeChoices(snapshot)
+  const selected =
+    (snapshot.pendingModeId === undefined || snapshot.pendingModeId === null
+      ? undefined
+      : choices.find((choice) => choice.id === snapshot.pendingModeId)) ?? choices.find((choice) => choice.current)
+  const modeOption = acpSelectOption(snapshot.configOptions, 'mode')
+  const currentId =
+    selected?.id ??
+    (modeOption !== undefined && modeOption.currentValue !== '' ? modeOption.currentValue : snapshot.currentModeId ?? undefined)
+  const preset = nativePermissionPresetOf(currentId)
+  const count = preset === undefined ? 0 : choices.filter((choice) => nativePermissionPresetOf(choice.id) === preset).length
+  const label = preset !== undefined && count === 1 ? nativePermissionPresetLabel(preset, t) : raw
+  return `${t('agentControlTitle')} · ${label}`
 }
 
 /** Compact ACP token counts without falling back to an unqualified raw count. */
@@ -220,26 +319,6 @@ export function agentControlFooter(
   t: Translate,
 ): readonly { readonly type: 'label'; readonly id: string; readonly text: string }[] {
   const footer: { readonly type: 'label'; readonly id: string; readonly text: string }[] = []
-  if (snapshot.contextUsage !== null) {
-    footer.push({
-      type: 'label',
-      id: 'context-usage',
-      text: t('agentContextUsage', {
-        used: formatContextTokenCount(snapshot.contextUsage.used),
-        size: formatContextTokenCount(snapshot.contextUsage.size),
-        percent: snapshot.contextUsage.percent,
-      }),
-    })
-    if (snapshot.contextUsage.cost !== null)
-      footer.push({
-        type: 'label',
-        id: 'session-cost',
-        text: t('agentSessionCost', {
-          amount: snapshot.contextUsage.cost.amount,
-          currency: snapshot.contextUsage.cost.currency,
-        }),
-      })
-  }
   if (snapshot.freshness === 'stale' && snapshot.preselection !== true)
     footer.push({ type: 'label', id: 'stale', text: t('agentStateStale') })
   return footer

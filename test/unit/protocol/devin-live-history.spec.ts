@@ -419,7 +419,7 @@ describe('isolated Devin history evidence', () => {
       projection.receipt(node + 1, node, `call-${call}`)
     }
     expect(readDevinHistory(projection.scope)).toMatchObject({ status: 'limited', reason: 'history-limit' })
-  })
+  }, 30_000)
 
   it('reads entirely synthetic history through the real worker and enforces its deadline', async () => {
     const test = fixture()

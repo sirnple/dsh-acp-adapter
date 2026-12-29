@@ -25,6 +25,34 @@ const request = (options: acp.PermissionOption[]): acp.RequestPermissionRequest 
   options,
 })
 
+type NativePermissionDeps = Parameters<typeof createAcpNativePermissionHandler>[0]
+
+async function permissionQuestion(
+  options: readonly acp.PermissionOption[],
+  {
+    locale = 'en',
+    deps = {},
+    usePermissionQuestions = false,
+    requestOverride = {},
+  }: {
+    locale?: 'en' | 'zh'
+    deps?: Partial<NativePermissionDeps>
+    usePermissionQuestions?: boolean
+    requestOverride?: Partial<acp.RequestPermissionRequest>
+  } = {},
+) {
+  const ask = vi.fn<AcpNativeUserQuestionService['ask']>(async () => ({ answers: [] }))
+  await createAcpNativePermissionHandler({
+    getAgent: () => livePermissionAgent,
+    locale,
+    ...deps,
+    ...(usePermissionQuestions ? { permissionQuestions: { ask } } : { userQuestions: { ask } }),
+  })({ ...request([...options]), ...requestOverride })
+  const question = ask.mock.calls[0]?.[0]?.questions[0]
+  expect(question).toBeDefined()
+  return { ask, question: question! }
+}
+
 describe('complete ACP permission choices', () => {
   it.each(['en', 'zh'] as const)(
     'summarizes Antigravity command aliases without exposing duplicate input (%s)',
@@ -837,4 +865,165 @@ describe('complete ACP permission choices', () => {
       expect(log).toHaveBeenCalledWith(expect.stringContaining('reporting failed'))
     },
   )
+
+  it.each(['en', 'zh'] as const)(
+    'maps allow once, allow always and reject once to a remembered native approval card (%s)',
+    async (locale) => {
+      const options = [
+        option('allow-once', 'Allow', 'allow_once'),
+        option('allow-always', 'Allow', 'allow_always'),
+        option('reject-once', 'Reject', 'reject_once'),
+      ]
+      const labels =
+        locale === 'zh' ? ['本次允许', '持续允许', 'Reject'] : ['Allow once', 'Always allow', 'Reject']
+      const expectedCard = {
+        allow: labels[0],
+        reject: labels[2],
+        remember: { allow: labels[1], reject: labels[2] },
+        rememberNote: {
+          en: 'Remember my choice: Always allow',
+          zh: '记住我的选择：持续允许',
+        },
+      }
+      let selectedLabel = labels[0]!
+      const ask = vi.fn<AcpNativeUserQuestionService['ask']>(async ({ questions }) => ({
+        answers: [{ id: questions[0]!.id, selected: [selectedLabel] }],
+      }))
+      const handler = createAcpNativePermissionHandler({
+        userQuestions: { ask },
+        getAgent: () => livePermissionAgent,
+        locale,
+      })
+      await handler(request(options))
+      const question = ask.mock.calls[0]![0].questions[0]!
+      expect(question.options!.map(({ label }) => label)).toEqual(labels)
+      expect(question.acpApprovalCard).toEqual(expectedCard)
+      expect(question.acpApprovalCard?.rememberNote?.en).toContain('Always allow')
+      expect(question.acpApprovalCard?.rememberNote?.zh).toContain('持续允许')
+      for (const [label, optionId] of [
+        [labels[0]!, 'allow-once'],
+        [labels[1]!, 'allow-always'],
+        [labels[2]!, 'reject-once'],
+      ] as const) {
+        selectedLabel = label
+        await expect(handler(request(options))).resolves.toEqual({
+          outcome: { outcome: 'selected', optionId },
+        })
+      }
+      expect(ask).toHaveBeenCalledTimes(4)
+    },
+  )
+
+  it('maps all four choices with a persistent rejection to the native approval card', async () => {
+    const options = [
+      option('allow-once', 'Allow', 'allow_once'),
+      option('allow-always', 'Allow', 'allow_always'),
+      option('reject-once', 'Reject', 'reject_once'),
+      option('reject-always', 'Reject', 'reject_always'),
+    ]
+    const { question } = await permissionQuestion(options)
+    expect(question.options!.map(({ label }) => label)).toEqual([
+      'Allow once',
+      'Always allow',
+      'Reject once',
+      'Always reject',
+    ])
+    expect(question.acpApprovalCard).toEqual({
+      allow: 'Allow once',
+      reject: 'Reject once',
+      remember: { allow: 'Always allow', reject: 'Always reject' },
+      rememberNote: {
+        en: 'Remember my choice: Always allow / Reject: Always reject',
+        zh: '记住我的选择：持续允许；拒绝时：持续拒绝',
+      },
+    })
+    expect(question.acpApprovalCard?.rememberNote?.en).toContain('Always reject')
+    expect(question.acpApprovalCard?.rememberNote?.zh).toContain('持续拒绝')
+  })
+
+  it('omits reject controls on a two-way allow once and allow always card', async () => {
+    const options = [
+      option('allow-once', 'Allow once', 'allow_once'),
+      option('allow-always', 'Always allow', 'allow_always'),
+    ]
+    const { question } = await permissionQuestion(options)
+    expect(question.options!.map(({ label }) => label)).toEqual(['Allow once', 'Always allow'])
+    expect(question.acpApprovalCard).toEqual({
+      allow: 'Allow once',
+      remember: { allow: 'Always allow' },
+      rememberNote: {
+        en: 'Remember my choice: Always allow',
+        zh: '记住我的选择：Always allow',
+      },
+    })
+    expect(question.acpApprovalCard?.reject).toBeUndefined()
+    expect(question.acpApprovalCard?.remember?.reject).toBeUndefined()
+    expect(question.acpApprovalCard).not.toHaveProperty('reject')
+    expect(question.acpApprovalCard).not.toHaveProperty('remember.reject')
+  })
+
+  it('omits the native approval card when reject_always is offered without allow_always', async () => {
+    const options = [
+      option('allow-once', 'Allow once', 'allow_once'),
+      option('reject-once', 'Reject once', 'reject_once'),
+      option('reject-always', 'Always reject', 'reject_always'),
+    ]
+    const { question } = await permissionQuestion(options)
+    expect(question.acpApprovalCard).toBeUndefined()
+    expect(question.options!.map(({ label }) => label)).toEqual(['Allow once', 'Reject once', 'Always reject'])
+  })
+
+  it('keeps the multi-select question for two allow_once choices such as a Devin mode switch', async () => {
+    const options = [
+      option('mode-switch', 'Switch permission mode', 'allow_once'),
+      option('allow-once', 'Allow once', 'allow_once'),
+    ]
+    const { question } = await permissionQuestion(options, { deps: { permissionProfile: 'devin' } })
+    expect(question.acpApprovalCard).toBeUndefined()
+    expect(question.options!.map(({ label }) => label)).toEqual(['Switch permission mode', 'Allow once'])
+  })
+
+  it('omits the native approval card for Antigravity native interaction questions', async () => {
+    const options = [
+      option('allow-once', 'Allow once', 'allow_once'),
+      option('allow-always', 'Always allow', 'allow_always'),
+      option('reject-once', 'Reject once', 'reject_once'),
+    ]
+    const { question } = await permissionQuestion(options, {
+      deps: { nativeQuestionProfile: 'antigravity' },
+      requestOverride: {
+        toolCall: {
+          toolCallId: 'interaction_30c0e13e',
+          status: 'pending',
+          title: 'Which test label should we use?',
+          rawInput: {},
+        },
+      },
+    })
+    expect(question.acpApprovalCard).toBeUndefined()
+    expect(question.question).toBe('Which test label should we use?')
+    expect(question.options!.map(({ label }) => label)).toEqual(['Allow once', 'Always allow', 'Reject once'])
+  })
+
+  it('keeps patch disclosure on a verified apply_patch question without the native approval card', async () => {
+    const patch = ['*** Begin Patch', '*** Update File: src/example.ts', '@@', '-old', '+new', '*** End Patch'].join('\n')
+    const options = [
+      option('allow-once', 'Allow once', 'allow_once'),
+      option('allow-always', 'Always allow', 'allow_always'),
+      option('reject-once', 'Reject once', 'reject_once'),
+    ]
+    const { question } = await permissionQuestion(options, {
+      deps: {
+        verifiedToolName: 'apply_patch',
+        patchTargets: [{ kind: 'update', path: 'src/example.ts' }],
+      },
+      usePermissionQuestions: true,
+      requestOverride: {
+        toolCall: { toolCallId: 'verified-patch', kind: 'edit', rawInput: { input: patch } },
+      },
+    })
+    expect(question.acpApprovalCard).toBeUndefined()
+    expect(question.options!.map(({ label }) => label)).toEqual(['Allow once', 'Always allow', 'Reject once'])
+    expect(question.detail).toContain(patch)
+  })
 })

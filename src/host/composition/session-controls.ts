@@ -799,6 +799,11 @@ export class SessionControls<Runtime extends SessionControlRuntime> {
     this.confirmedModes.delete(sessionId)
   }
 
+  /** Whether the user explicitly confirmed a mode for this session's current owner. */
+  hasConfirmedUserMode(sessionId: string): boolean {
+    return this.confirmedModes.has(sessionId)
+  }
+
   /** Fence this exact owner's controls until its runtime cleanup has finished.
    * A dormant member can retain its Host Session after releasing its runtime. */
   async retireSession(sessionId: string, owner: object): Promise<() => void> {

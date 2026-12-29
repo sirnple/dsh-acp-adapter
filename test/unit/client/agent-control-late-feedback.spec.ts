@@ -1,8 +1,13 @@
 import type { AcpOwnedRoutesView } from '../../../src/contract/remote.ts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ComponentProps } from 'react'
+import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { AcpAgentSessionSnapshotView } from '../../../src/contract/remote.ts'
 import type { AgentControlChoice } from '../../../src/client/ui/agent-session-controls.ts'
+import {
+  IconChevronDownOutlineRegular,
+  PermissionIconReadOnlyMedium,
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 
 const runtime = vi.hoisted(() => ({
   cursor: 0,
@@ -16,6 +21,42 @@ const runtime = vi.hoisted(() => ({
   initialReadFails: false,
   beforeFirstTurn: false,
   cold: false,
+  withNativeCommands: false,
+  contextUsage: null as {
+    used: number
+    size: number
+    percent: number
+    cost: { amount: number; currency: string } | null
+  } | null,
+}))
+const nativeIcons = vi.hoisted(() => ({
+  readOnly: () => null,
+  chevron: () => null,
+}))
+
+vi.mock('@deepseek-ai/dsh-client-ui-primitives/client', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  IconCheckOutlineMedium: () => null,
+  IconCodeOutlineMedium: () => null,
+  IconEnhanceOutlineMedium: () => null,
+  IconGaugeOutlineMedium: () => null,
+  IconPlanOutlineMedium: () => null,
+  IconQuestionOutlineMedium: () => null,
+  IconRefreshOutlineMedium: () => null,
+  IconSlidersTwoOutlineMedium: () => null,
+  IconTerminalOutlineMedium: () => null,
+  IconWarningTriangleOutlineMedium: () => null,
+  IconWarningOutlineRegular: () => null,
+  PermissionIconAutoReviewMedium: () => null,
+  PermissionIconAutoReviewRegular: () => null,
+  PermissionIconFullAccessMedium: () => null,
+  PermissionIconFullAccessRegular: () => null,
+  PermissionIconReadOnlyMedium: nativeIcons.readOnly,
+  PermissionIconReadOnlyRegular: () => null,
+  PermissionIconWorkspaceWriteMedium: () => null,
+  PermissionIconWorkspaceWriteRegular: () => null,
+  IconChevronDownOutlineRegular: nativeIcons.chevron,
+  Toast: () => null,
 }))
 
 // Run the component's actual handlers and effect cleanup around a held RPC.
@@ -24,7 +65,7 @@ vi.mock('react', () => ({
   Fragment: Symbol.for('react.fragment'),
   createElement: (type: unknown, props: Record<string, unknown> | null, ...children: unknown[]) => ({
     type,
-    props: { ...props, children },
+    props: { ...props, ...(children.length === 0 ? {} : { children }) },
   }),
   useLayoutEffect: () => {},
   useState: (initial: unknown) => {
@@ -92,7 +133,15 @@ const agentSnapshot = (sessionId: string): AcpAgentSessionSnapshotView => ({
         },
       }
     : {}),
-  contextUsage: null,
+  contextUsage: runtime.contextUsage,
+  ...(runtime.withNativeCommands
+    ? {
+        nativeCommands: {
+          connectionId: 'conn-1',
+          commands: [{ name: 'review', description: 'Review code', inputHint: '<file>' }],
+        },
+      }
+    : {}),
   note: null,
 })
 
@@ -140,7 +189,8 @@ type Menu = {
     disabled: boolean
     open: boolean
     onOpenChange(open: boolean): void
-    footer: readonly { text: string }[]
+    footer: readonly { id?: string; text: string }[]
+    nativeCommands?: unknown
     groups: readonly { choices: readonly AgentControlChoice[] }[]
     actions: readonly { id: string; run(anchor: HTMLElement | null): void }[]
     onSelect(choice: AgentControlChoice): void
@@ -212,7 +262,7 @@ function setup(beforeFirstTurn = false) {
     getDefaultSelection: async () => ({ provider: 'acp-codex', model: 'a' }),
     watchDefaultProvider: () => () => {},
     feedback,
-  } as Props
+  } as unknown as Props & PropsRuntime<'conversation.input.permission'>
   return {
     props,
     remote,
@@ -242,6 +292,8 @@ beforeEach(() => {
   runtime.beforeFirstTurn = false
   runtime.cold = false
   runtime.initialReadFails = false
+  runtime.withNativeCommands = false
+  runtime.contextUsage = null
 })
 afterEach(() => {
   for (const cleanup of runtime.cleanups.values()) cleanup()
@@ -449,4 +501,164 @@ it('translates open control errors through a stable native translator without re
   expect(after.props.footer.map((entry) => entry.text)).toContain(zh.agentControlUnavailable)
   expect(after.props.footer.map((entry) => entry.text)).not.toContain(en.agentControlUnavailable)
   expect(runtime.streamEvents).toEqual(['agent:start:session-source'])
+})
+
+it('does not forward native commands or context/cost/commands-pending footer entries from AcpAgentControl', () => {
+  runtime.withNativeCommands = true
+  runtime.contextUsage = {
+    used: 229_000,
+    size: 1_000_000,
+    percent: 22.9,
+    cost: { amount: 0.42, currency: 'USD' },
+  }
+  const fixture = setup()
+  const menu = render(fixture.props)
+  expect(menu.props.nativeCommands).toBeUndefined()
+  const footer = menu.props.footer ?? []
+  expect(footer.some((entry) => entry.id === 'context-usage')).toBe(false)
+  expect(footer.some((entry) => entry.id === 'session-cost')).toBe(false)
+  expect(footer.some((entry) => entry.id === 'commands-pending')).toBe(false)
+  const text = footer.map((entry) => entry.text).join('\n')
+  expect(text).not.toContain('229')
+  expect(text).not.toContain('USD')
+  expect(text).not.toContain(english('agentContextUsage', { used: '1k', size: '1k', percent: 1 }))
+  expect(text).not.toContain(english('agentCommandsPending'))
+})
+
+it('does not add commands-pending when a first-turn preselection exists without native commands', () => {
+  const fixture = setup(true)
+  const menu = render(fixture.props)
+  const footer = menu.props.footer ?? []
+  expect(footer.some((entry) => entry.id === 'commands-pending')).toBe(false)
+  expect(footer.map((entry) => entry.id)).not.toContain('commands-pending')
+})
+
+it('AgentSessionMenu ignores the deprecated nativeCommands prop and renders no Agent command entry or directory dialog', () => {
+  runtime.cursor = 0
+  runtime.cells = []
+  runtime.effects = []
+  const plan = {
+    id: 'mode:plan',
+    label: 'Plan',
+    write: { kind: 'mode' as const, id: 'plan' },
+    current: true,
+    disabled: false,
+  }
+  const primary = { kind: 'mode' as const, id: 'mode', name: 'Mode', current: 'Plan', choices: [plan] }
+  const menu = AgentSessionMenu({
+    groups: [primary],
+    primaryGroup: primary,
+    nativeCommands: {
+      connectionId: 'conn-1',
+      owner: 'codex',
+      commands: [{ name: 'review', description: 'Review code', inputHint: '<file>' }],
+    },
+    footer: [{ type: 'label', id: 'stale', text: english('agentStateStale') }],
+    label: 'Plan',
+    t: english,
+    open: true,
+    onOpenChange: vi.fn(),
+    onSelect: vi.fn(),
+  }) as {
+    props: {
+      children: [
+        {
+          props: {
+            selectedId: string
+            items: { id: string; label?: unknown }[]
+            footer?: unknown[]
+            anchor: {
+              props: {
+                children: {
+                  props: {
+                    children: { type: unknown; props: Record<string, unknown> }[]
+                  }
+                }
+              }
+            }
+          }
+        },
+      ]
+    }
+  }
+  expect(menu.props.children).toHaveLength(1)
+  const native = menu.props.children[0]!.props
+  expect(native.items.some((item) => item.id === 'native-commands')).toBe(false)
+  expect(native.items.some((item) => item.label === english('agentCommands'))).toBe(false)
+  expect(native.items).toHaveLength(1)
+  expect(native.items.some((item) => item.id === 'setting-title')).toBe(false)
+  expect(native.items.some((item) => item.id === JSON.stringify(['mode', 'mode:plan']))).toBe(true)
+  expect(native.footer).toEqual([{ type: 'label', id: 'stale', text: english('agentStateStale') }])
+  const triggerChildren = (
+    (native.anchor.props.children as { props: { children: unknown[] } }).props.children as (
+      | { type: unknown; props: Record<string, unknown> }
+      | undefined
+    )[]
+  ).filter(
+    (child): child is { type: unknown; props: Record<string, unknown> } => child !== undefined,
+  )
+  const triggerIconSlot = triggerChildren[0] as {
+    type: unknown
+    props: { children?: unknown[] }
+  }
+  expect(triggerIconSlot.type).toBe('span')
+  const permissionIcon = triggerIconSlot.props.children?.[0] as {
+    type: unknown
+    props: Record<string, unknown>
+  }
+  expect(permissionIcon.type).toBe(PermissionIconReadOnlyMedium)
+  expect(permissionIcon.props.size).toBe(16)
+  const chevron = triggerChildren.find((child) => child.type === IconChevronDownOutlineRegular)
+  expect(chevron?.props.size).toBe(12)
+})
+
+it('keeps the setting-title row when another setting group or an action is available', () => {
+  runtime.cursor = 0
+  runtime.cells = []
+  runtime.effects = []
+  const plan = {
+    id: 'mode:plan',
+    label: 'Plan',
+    write: { kind: 'mode' as const, id: 'plan' },
+    current: true,
+    disabled: false,
+  }
+  const primary = { kind: 'mode' as const, id: 'mode', name: 'Mode', current: 'Plan', choices: [plan] }
+  const secondary = {
+    kind: 'config' as const,
+    id: 'config:theme',
+    name: 'Theme',
+    current: 'Dark',
+    choices: [
+      {
+        id: 'config:theme:dark',
+        label: 'Dark',
+        current: true,
+        disabled: false,
+        write: { kind: 'config' as const, id: 'theme', value: 'dark' },
+      },
+    ],
+  }
+  const renderItems = (overrides: Record<string, unknown> = {}) => {
+    runtime.cursor = 0
+    runtime.cells = []
+    runtime.effects = []
+    const menu = AgentSessionMenu({
+      groups: [primary],
+      primaryGroup: primary,
+      label: 'Plan',
+      t: english,
+      open: true,
+      onOpenChange: vi.fn(),
+      onSelect: vi.fn(),
+      ...overrides,
+    }) as { props: { children: [{ props: { items: { id: string; type?: string }[] } }] } }
+    return menu.props.children[0]!.props.items
+  }
+  const withSecondGroup = renderItems({ groups: [primary, secondary] })
+  expect(withSecondGroup.some((item) => item.id === 'setting-title')).toBe(true)
+  expect(withSecondGroup.some((item) => item.id === 'settings-divider')).toBe(true)
+  const withAction = renderItems({ actions: [{ id: 'reset', label: 'Reset', run: vi.fn() }] })
+  expect(withAction.some((item) => item.id === 'setting-title')).toBe(true)
+  expect(withAction.some((item) => item.id === 'settings-divider')).toBe(true)
 })

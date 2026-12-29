@@ -1,4 +1,5 @@
 import { readObservedEvents } from '../composition/observation-events.ts'
+import { copySessionPermissionMode } from '../composition/permission-inheritance.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { isDeepStrictEqual } from 'node:util'
@@ -123,7 +124,7 @@ export class HandoffPickerDefault {
   }
 
   /** Set the model on a newly created main session without changing the profile default. */
-  async selectBlank(sessionId: string, target: AcpHandoffTarget, authorize: () => void) {
+  async selectBlank(sessionId: string, target: AcpHandoffTarget, authorize: () => void, sourceSessionId?: string) {
     const agent = await mainAgent(this.ctx, sessionId)
     if (agent.status !== 'idle') throw changedSession()
     const sessions = handoffSessions(this.ctx)
@@ -143,6 +144,11 @@ export class HandoffPickerDefault {
         events.some((event) => event.type === 'turn/start')
       )
         throw changedSession()
+      if (typeof sourceSessionId === 'string' && sourceSessionId.length > 0) {
+        const sourceSession = sessions.get(SessionId(sourceSessionId))
+        // An empty destination also inherits the source's permission mode before the first model step.
+        if (sourceSession !== undefined) await copySessionPermissionMode(this.ctx, sourceSession, agent.session)
+      }
       selectSessionModel(agent, selected)
       await sessions.flush(agent.session)
     })
