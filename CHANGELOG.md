@@ -4,6 +4,22 @@
 
 This log also covers release candidates. Check [GitHub Releases](https://github.com/sirnple/dsh-acp-adapter/releases) for published installation commands, dates and package checksums.
 
+## 0.4.0-rc.2.1-sirnple.1
+
+### 中文
+
+- 合并上游 `v0.4.0-rc.2.1`，适配 DeepSeek Harness `0.4.0-rc.2` 及其对应包依赖图；将 `engines.dsh` 设为 `^0.4.0-rc.2`（同 `0.4.x` 序列自动兼容，跨次版本再验证升级）。
+- 原生审批卡片内实现 ACP 通用结构化详情渲染（命令块、结构化字段表与沙箱外执行警告），新增带容量上限与结构等价去重的同步详情存储 `acpApprovalDetailStore`。
+- 审批卡片顶部副标题自动去重已拼入标题的摘要文本，并将「记住范围」下沉到明细最底行（紧贴原生「记住我的选择」复选框上方），中文模式下本地化常见英文 ACP 记住短语。
+- 保留全部 `@sirnple` 定制增强：原生权限预设映射与槽位内联渲染、三方 Agent 斜杠命令桥接、跨 runtime 上下文占用投影、期望配置持久化、Antigravity/Grok 同会话切模与交接中断提示修复。
+
+### English
+
+- Merges upstream `v0.4.0-rc.2.1` to support DeepSeek Harness `0.4.0-rc.2` and its matching package graph; declares `engines.dsh: "^0.4.0-rc.2"` so patch and RC updates within `0.4.x` load without blocking.
+- Renders structured ACP approval details (command block, field list, and outside-sandbox warning) inside DSH's native approval card via a bounded, structurally deduplicated `acpApprovalDetailStore`.
+- Deduplicates repeated summary text between approval card titles and subtitles, moves the remember scope into the bottom row of `detail.fields` directly above the native remember checkbox, and localizes common English remember phrases in Chinese UI mode.
+- Preserves all `@sirnple` customizations: native permission preset mapping in `conversation.input.permission`, third-party slash-command bridging, cross-runtime context occupancy projection, desired-config persistence, in-session model switching for Antigravity/Grok, and handoff-interrupted dismissal persistence.
+
 ## 0.3.0-rc.5.2-sirnple.7
 
 ### 中文
@@ -109,6 +125,166 @@ This log also covers release candidates. Check [GitHub Releases](https://github.
 - Re-testing against real Antigravity and the isolated DSH MCP bridge showed that HTTP-bridged tool calls use direct `mcp_<server>_<tool>` names with `Run …` titles rather than `call_mcp_tool`. This release enables single-use auto-allow for every Antigravity request verified against the current connection as a live DSH bridge tool, covering both observed call forms.
 - Adds an explicitly opted-in isolated live regression: the current DSH bridge advertises `read`, real `agy` calls it, and the test asserts that no human prompt or external policy runs and the tool succeeds. `sirnple.1` covered only the `call_mcp_tool` wrapper and is superseded by this release.
 - Automatic selection still requires a unique `allow_once`, verifiable tool identity and no human-review requirement. The answer applies only to that call, the permission audit records `dsh-bridge-auto`, and Antigravity settings stay unchanged.
+
+## 0.4.0-rc.2.1
+
+### 中文
+
+- 适配 DSH 0.4.0-rc.2。升级宿主后，请安装匹配版本的适配器，保留原有配置和会话。
+- 在同一轮回复后插话再停止时，插件会检查已加载的会话。确认 Agent 无法从该位置分叉时，会说明原因并保留原会话。
+- ACP 写入不再覆盖只读文件，暂存期间检测到权限变更会停止写入。在 POSIX 系统上，替换已有文件时保留读、写和执行位，新建文件的默认权限仍为 `0600`。
+- 调整输入框、额度、审批记录和会话交接的布局，减少界面变化时的样式重算。窄屏下保留 Agent 图标和 0% 额度进度条。
+
+### English
+
+- Supports DSH 0.4.0-rc.2. Install the matching adapter after upgrading DSH and keep your existing profile and sessions.
+- If you add a message after a reply in the same turn and then stop, the adapter checks the loaded session before branching. When it can confirm the Agent cannot resume there, it explains why and keeps the original chat open.
+- ACP writes refuse read-only targets and stop if permissions change during staging. On POSIX, replacements preserve read, write and execute bits. New files still default to `0600`.
+- The composer, quota meter, review history and handoff controls use more targeted style updates. Narrow layouts keep the Agent icon and show a progress bar even at 0% remaining.
+
+## 0.4.0-rc.1.4
+
+### 中文
+
+- 在 DSH 0.4.0-rc.1 中升级插件时，即使同一配置里的其他插件仍需旧版依赖，适配器也会使用指定版本的 MCP 传输依赖。
+- 恢复或分叉会话后，使用可选编辑器时保留已获授权的 DSH 读取入口。尚未完成、被遮盖或被改写的读取结果不能用来确认可覆盖的文件版本。
+- 审批摘要和审计记录会隐藏含引号、转义和嵌套字段的凭据，同时保留后续命令和用量数字。
+- Codex 限额提示隐藏私有额度池名称并保留可确认的重试时间。Claude Agent 计费和服务过载提示不再引用无关的额度重置时间。
+- MCP 授权取消时提示检查请求是否被拒绝或流程是否中断。工具卡片保留错误信息，限制内嵌资源的展示长度，并隐藏媒体数据和敏感链接参数。
+
+### English
+
+- Upgrades on DSH 0.4.0-rc.1 use pinned MCP transport dependencies even when another plugin in the same profile needs older versions.
+- Restored and forked chats keep an authorized DSH reader when using the optional editor. Pending, masked or rewritten reads cannot establish a file version for an overwrite.
+- Approval summaries and audit records mask credentials in quoted arguments, escaped values and nested fields while keeping subsequent commands and usage counts visible.
+- Codex limit messages hide private pool names and retain verified retry times. Claude Agent billing and overload messages omit unrelated quota reset times.
+- Cancelled MCP approvals now suggest checking for a declined request or an interruption. Tool cards keep error details, bound embedded text and hide media payloads and sensitive link parameters.
+
+## 0.4.0-rc.1.3
+
+### 中文
+
+- 在 DSH 0.4.0-rc.1 中，同一配置目录装有旧版 Schemastery 时，适配器也能启动并即时应用设置变更。
+- 恢复或分叉会话后，如果 DSH 仍负责修改文件，即使优先使用 Agent 的本地读取工具，也会保留已获授权的 DSH 读取入口。修改前仍需完整重读，防止覆盖人工改动。
+- 并行会话中，优先交给 Agent 的文件操作临时回到 DSH 时，OpenCode 不会因此启用同名工具的项目免询问授权。
+- 服务返回的错误详情含敏感字段时，脱敏后仍会保留其他字段中的重试时间和处理建议。
+- DSH 工具的 MCP 授权失败或取消时，相关工具卡片会提示如何排查。保留原始错误，方便核对审批答复是否送达。
+
+### English
+
+- The adapter starts and applies settings changes in DSH 0.4.0-rc.1 even when the same profile contains an older Schemastery.
+- Restored and forked chats keep an authorized DSH reader available when DSH still handles edits, even if you prefer Agent-native reads. A full reread before editing protects changes made outside the chat.
+- When concurrent chats temporarily route an Agent-native file operation through DSH, OpenCode no longer picks up a project grant for the matching tool.
+- Redacting sensitive fields in provider errors preserves retry times and recovery advice in separate fields.
+- Failed or cancelled MCP approvals for DSH tools now show troubleshooting guidance alongside the original error. You can check whether the approval reply reached the Agent.
+
+## 0.4.0-rc.1.2
+
+### 中文
+
+- 继续适配 DSH 0.4.0-rc.1。窄窗口也能看清长期授权按钮上的完整说明，展开请求详情时左右留白一致。
+- 在另一窗口处理审批后，批量确认窗口会在按钮旁说明不能继续的原因。取消后，焦点回到剩余请求或原会话输入框，后到的请求不会打断草稿编辑。
+- 在另一窗口更新交接草稿后，旧的放弃确认会自动关闭。历史会话中，切回原模型的按钮能完整显示长名称。
+- 断线排障会根据当前会话说明如何继续。保存 Agent 设置失败时，页面会定位到出错字段或 OpenCode 启动器与项目权限的冲突说明。
+
+### English
+
+- Continue to support DSH 0.4.0-rc.1. Narrow windows now show the full scope of ongoing permissions and keep even margins around expanded request details.
+- When another window handles a request, the batch dialog explains why confirmation is unavailable next to the buttons. Cancelling returns focus to a remaining request or the original composer. Later requests leave the draft in focus.
+- Editing a handoff draft elsewhere closes the outdated discard prompt. The button for switching back to the original model in an older session now fits long model names.
+- Diagnostics explain how to continue after a disconnect. If Agent settings fail validation, the form brings the invalid field or the conflict between the OpenCode launcher and project permissions into view.
+
+## 0.4.0-rc.1.1
+
+### 中文
+
+- 适配 DSH 0.4.0-rc.1。首次从 0.3 升级前请备份工作区、配置和会话。
+- 会话设置排队期间撤销权限、取消请求或重新打开会话时，阻止失效的请求修改设置。取消尚未执行的模型切换会保留上次确认的选择。
+- 窄窗口下同时显示模式与速度，保留高风险模式的警告图标。额度面板支持键盘切换，刷新失败后避免立即重复查询。
+- 修正 Claude Agent 的模型专属周额度和 Antigravity 的五小时额度显示。
+- 在排障面板中组合多个关键词查找记录。切换分类时保留搜索词，时间显示跟随 DSH 语言。
+
+### English
+
+- Target DSH 0.4.0-rc.1. Back up workspaces, settings and sessions before upgrading from 0.3.
+- Discard queued settings changes if permission is revoked, the request is cancelled or the session is replaced. Cancelling a queued model switch preserves the last confirmed selection.
+- Show mode and speed together in narrow panes and keep the warning icon for high-risk modes. Navigate the quota panel by keyboard and avoid immediate duplicate lookups after a refresh fails.
+- Show the applicable weekly limit for Claude Agent models and recognize Antigravity’s five-hour window.
+- Combine keywords in diagnostics, keep the search when switching filters and display timestamps in the DSH language.
+
+## 0.4.0-alpha.3.1
+
+### 中文
+
+- 适配 DSH 0.4.0-alpha.3。会话交接、任务和重新发送沿用宿主新的消息来源声明方式。
+- 恢复会话后，修改已有文件前先重读。多个 Agent 编辑同一文件时，插件会拦截过期写入，编辑工具的内部预读不会解除冲突。大文件可按顺序分段读取。
+- 意外退出后，若上次操作的结果未知，打开会话即可核对并重新连接。重连不会重复提交上次请求。
+- 审批卡区分单次与持续授权，目标变化时取消旧请求。Codex 审查会复核账号与工作区，审查额度不足时单独提示。
+- 移除 Agent 后保留会话和文字草稿。编辑环境变量时只显示变量名。Devin 的大型模型列表可先选择，再加载所选模型的设置。
+- 窄窗口和分屏时，Agent 图标会随 DSH 模型选择器的折叠状态移动。
+
+### English
+
+- Target DSH 0.4.0-alpha.3 and use its updated message source declarations for handoffs, tasks and resends.
+- Restored sessions must reread existing files before editing them. When Agents share a file, an editor’s internal preview cannot clear a stale write. Large files can be read in consecutive pages.
+- Reopen an interrupted session to check whether the last operation took effect. Reconnecting does not resend the request.
+- Approval cards distinguish one-time and persistent access. A changed target cancels the old request. Codex reviews recheck account and workspace identity and report reviewer quota limits separately.
+- Removing an Agent preserves the conversation and its text draft. Environment settings show saved variable names only. Large Devin catalogs let you select a model while its settings load.
+- In narrow windows and split panes, the Agent icon follows the native model selector’s compact state.
+
+## 0.4.0-alpha.2.1
+
+### 中文
+
+- 适配 DSH `0.4.0-alpha.2`。修复默认开启团队时从回复分叉失败的问题。首轮委派需要继承历史时，提前提示可用的替代方式。
+- 仅在收到宿主永久删除确认后清理相应的本机 ACP 记录。归档保留历史，删除后重试不再重新创建交接目标。
+- 交接草稿不保存原对话读取授权。发送前提示单独的 DSH 搜索权限，读取时复核执行主机、目录、接收方和历史范围。
+- 切换 Agent 时为加载中的菜单预留位置，减少额度条在鼠标下移动的情况。工具活动尚未出现时不再多留一行间距。
+- 键盘展开长差异时按需载入完整内容。审查模型缺失时，可从插件详情进入 DSH 模型设置。
+- 扩展诊断信息的凭据识别范围，保护分多次输出或被截断的私钥内容。
+
+### English
+
+- Target DSH `0.4.0-alpha.2`. Reply forks work with Team enabled by default. Delegation explains alternatives early when the first turn already carries history.
+- Clear local ACP records after DSH confirms permanent deletion. Archiving preserves history. Retrying a handoff cannot recreate a deleted destination.
+- Drafts no longer retain consent to share chat history. Handoffs explain separate DSH search permissions. Each read checks the execution host, directory, recipient and history boundary.
+- Reserve space for the Agent menu while it loads so the quota indicator is less likely to move out from under the pointer. Empty tool rows no longer add space in chat.
+- Opening a long diff with the keyboard loads the full content on demand. Plugin details can open DSH model settings when a review model is missing.
+- Diagnostics mask more credential formats, including private key material split across output frames or truncated in a log.
+
+## 0.4.0-alpha.1.2
+
+### 中文
+
+- Antigravity 延迟加载的 DSH 工具会显示实际操作。两个文件路径冲突时保留原值供人工确认。未生效的允许规则不再显示为已批准。感谢 @zhuli720 的贡献（#189）。
+- Codex 选择题可以直接选择或自填。想同时发送选项和理由时，点「选择并补充说明」。修复推荐选项重名及备注错配问题。感谢 @ligengxs 的贡献（#187）。
+- Codex 自动审批明确报告额度用完时，立即显示提示，重复失败可展开逐次查看。主请求的错误和重试时间单独显示。补充 OpenCode 额度以及 Claude 输出长度和组织权限提示。
+
+### English
+
+- Antigravity approvals show the underlying DSH operation for deferred calls. Conflicting file paths remain visible for manual review. A withheld grant no longer reads as an approval. Thanks to @zhuli720 (#189).
+- Answer a Codex question by choosing an option or typing a custom response. Use **Choose and add a note** to send both a selection and its explanation. Fixed ambiguous recommended labels and mismatched notes. Thanks to @ligengxs (#187).
+- Codex auto-review limits appear during the turn. Expand repeated failures individually. The final request retains its own cause and retry time. Improved OpenCode quota errors and Claude output and organization restrictions.
+
+## 0.4.0-alpha.1.1
+
+### 中文
+
+- 对应 DSH `0.4.0-alpha.1`。支持多目录工作区，交接和历史共享会重新核对会话归属、目录与执行主机权限。
+- 切换 Agent 时可先看清空白会话与交接的区别。交接默认只分享确认过的文档和补充要求，历史查阅需主动勾选。新增保存进度、双窗口冲突提示和放弃确认。
+- 命令和模型搜索沿用 DSH 匹配规则。修复过期技能内容重复投递、Claude 委派重复显示和部分未知结束状态误报成功的问题。停止后不再接受新的终端和写入请求。
+- 适配即时消息的话题会话。断线后可从原话题继续，其他话题的消息不会触发恢复。
+- 交接任务开始前会再次核对两端的执行主机权限。查看或修改嵌套团队成员的模型和模式时，会重新检查整条成员路径的权限。
+- 适配双栏插件管理与模型目录。DSH 辅助任务选到 ACP 时会提示改用独立的原生模型，避免混入当前对话。
+
+### English
+
+- Targets DSH `0.4.0-alpha.1`. Handoff and shared history recheck membership, directories and execution permissions in multi-directory workspaces.
+- The switch dialog explains blank sessions and handoffs. Sharing history now requires an explicit choice. Drafts show save progress, warn about concurrent edits and confirm before discarding.
+- Command and reviewer searches use DSH matching. Fixed stale skill input, duplicate Claude delegation rows and unknown stop reasons appearing as success. Stopping a turn blocks new terminal and write requests.
+- Supports DSH thread chats. After a disconnect, a new message in the original IM thread can resume the session. Messages in other threads cannot trigger recovery.
+- Rechecks both execution hosts before a queued handoff starts. Access to nested team members is revalidated along the full path when viewing or changing models and modes.
+- Supports two-pane plugin management and the native model catalog. Auxiliary tasks routed to ACP explain how to choose a native model without reusing the active conversation.
 
 ## 0.3.0-rc.5.2
 

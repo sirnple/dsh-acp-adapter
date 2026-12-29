@@ -19,6 +19,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import {
   independentSessionNavigation,
+  localSessionDirectory,
   reconcileIndependentChild,
   openIndependentChild,
   sourcePresetUnavailable,
@@ -43,6 +44,7 @@ import { AcpActivityJournalHub } from './data/activity-journal.ts'
 import { AcpUiFeedback, followAcpQuestionLimitations, type AcpUiOutcome } from './data/feedback.ts'
 import type {} from '@deepseek-ai/dsh-client-ui-model-selection/client'
 import { UnroutedHistoryDock } from './ui/UnroutedHistoryDock.ts'
+import { RemovedAgentBlocks, RemovedAgentDock } from './ui/RemovedAgentDock.ts'
 import { UnsentModelSwitchInput } from './ui/UnsentModelSwitchInput.ts'
 import { SessionHandoffClient } from './coordinator/session-handoff.ts'
 import { SessionTransferNotice } from './ui/SessionTransferNotice.ts'
@@ -76,6 +78,7 @@ import type { AcpTeamApprovalActions } from './ui/AcpTeamApprovals.ts'
 import { followNativeSubagentUi } from './ui/native-team-ui-lifecycle.ts'
 import { resolveCrossBackendLocation } from './data/cross-backend-controller.ts'
 import { AcpPanelController } from './data/controller.ts'
+import { createComposerCatalog } from './coordinator/composer-catalog.ts'
 import { ManagedAcpRouteCatalog } from './data/managed-routes.ts'
 import { createAcpPanelStore } from './data/stores/panel-store.ts'
 import type { AcpPanelStoreActions } from './data/stores/panel-store.ts'
@@ -90,8 +93,8 @@ import { isAcpPermissionQuestion } from './ui/permission-question-carrier.ts'
 import { nativeRequestAttribute, revealChildRequest } from './ui/reveal-child-request.ts'
 import { actionableChildRequest, teamRequestSource } from './ui/team-approval-actions.ts'
 import type { AcpSectionWire } from './ui/AcpSection.ts'
-import { ACP_SETTINGS_NS } from './data/logic.ts'
-import type { AcpSettings } from './data/logic.ts'
+import { ACP_SETTINGS_NS, withSavedEnvironment } from './data/logic.ts'
+import type { AcpSettings, AcpScopeSnapshot } from './data/logic.ts'
 import { IconQuestionOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { createAcpAuditEntry } from './ui/AcpAuditEntry.ts'
 import { AcpAuditNavigation, auditAccessCurrent } from './ui/audit-view-visibility.ts'
@@ -125,10 +128,10 @@ export const inject = [
   'layout',
   'sidebarRight',
   'configForms',
-  'remote.models',
-  'remote.settings',
-  'remote.session',
-  'remote.workspace',
+  'remote:models',
+  'remote:settings',
+  'remote:session',
+  'remote:workspace',
 ] as const
 
 const forkOutcomes: Readonly<Record<NativeForkFailure, AcpUiOutcome>> = {
@@ -156,7 +159,20 @@ async function registerUi(ctx: ClientContext): Promise<void> {
   const acpActivityTranslate = ctx.locale.bind('acpActivity')
   const conversationTranslate = ctx.locale.bind('conversation')
   const nativeStopLabel = () => conversationTranslate('input.stop')
-  const settingsScope = ctx.configForms.get<AcpSettings>(ACP_SETTINGS_NS)
+  const form = ctx.configForms.get<AcpSettings>(ACP_SETTINGS_NS)
+  const mirror = ctx.configForms.describe()
+  let last: { source: AcpScopeSnapshot; projected: AcpScopeSnapshot } | undefined
+  const settingsScope = {
+    subscribe: (listener: () => void) => form.subscribe(listener),
+    getSnapshot() {
+      const source = form.getSnapshot()
+      if (last?.source === source) return last.projected
+      const view = mirror.getSnapshot().view?.namespaces.find(({ ns }) => ns === ACP_SETTINGS_NS)
+      const projected = withSavedEnvironment(source, view)
+      last = { source, projected }
+      return projected
+    },
+  }
   const sessionAccessSource: SessionAccessSource = (sessionId, action) => {
     // Host and Client merge different RemoteAccess faces into Cordis Context.
     // This UI reads only the published Client source, and never grants on absence.
@@ -212,11 +228,16 @@ async function registerUi(ctx: ClientContext): Promise<void> {
   await managedRoutes.refresh()
   const panelController = new AcpPanelController({
     scope: settingsScope,
-    mutate: (ops, revision) => settingsScope.mutate(ops, revision),
+    mutate: (ops, revision) => form.mutate(ops, revision),
+    reload: () => mirror.ensure({ refresh: true }),
     refusedMessage: () => ctx.locale.bind('settings.acp')('settingsWriteRefused'),
     remote: acpRemote,
   })
   const feedback = new AcpUiFeedback()
+  const sessionTitle = (id: string) => {
+    const summary = sessions.list.getSnapshot().byId[id as SessionId]
+    return summary?.title ?? summary?.displayTitle ?? null
+  }
   const nativeFork = new AcpNativeForkCoordinator({
     sessions,
     scope: (source) => acpRemote.nativeForkScope(source),
@@ -227,20 +248,15 @@ async function registerUi(ctx: ClientContext): Promise<void> {
     failed: (source, child, reason) =>
       feedback.report(reason === undefined ? 'fork-failed' : forkOutcomes[reason], {
         id: child ?? source,
-        title: null,
+        // A refused fork stays in the source conversation. A recovery
+        // notice still needs the exact child id to locate that branch.
+        title: child === undefined ? sessionTitle(source) : null,
       }),
   })
   ctx.effect(() => nativeFork.dispose, 'dsh-acp: native fork coordinator')
   ctx.effect(
     () =>
-      followAcpQuestionLimitations(
-        (listener) => ctx.remote.$on('api-session/error', listener),
-        feedback,
-        (id) => {
-          const summary = sessions.list.getSnapshot().byId[id as SessionId]
-          return summary?.title ?? summary?.displayTitle ?? null
-        },
-      ),
+      followAcpQuestionLimitations((listener) => ctx.remote.$on('api-session/error', listener), feedback, sessionTitle),
     'dsh-acp: child question limitation feedback',
   )
   const jsonStringWrapping = createAcpJsonStringWrapping()
@@ -248,7 +264,19 @@ async function registerUi(ctx: ClientContext): Promise<void> {
     const { active } = ctx.locale.getLocale()
     return active === 'zh' ? 'zh-CN' : active
   }
+  const modelSettings = () => {
+    const navigation = ctx.get('settingsNavigation', false) as { open(target: { section: string }): void } | undefined
+    if (!navigation || typeof navigation.open !== 'function') return undefined
+    return ctx.slots
+      .entriesOfSlot('settings.section')
+      .some((entry) => entry.options.id === 'models' && entry.module === '@deepseek-ai/dsh-client-ui-settings-models')
+      ? navigation
+      : undefined
+  }
   const panelWire: AcpSectionWire = {
+    get openModelSettings() {
+      return modelSettings() ? () => modelSettings()?.open({ section: 'models' }) : undefined
+    },
     formatLocale,
     storageUsage: async () => {
       const result = await acpRemote.storageUsage()
@@ -418,9 +446,13 @@ async function registerUi(ctx: ClientContext): Promise<void> {
           },
         }),
       },
-      createAcpAuditEntry(acpRemote, jsonStringWrapping),
+      createAcpAuditEntry(acpRemote, jsonStringWrapping, formatLocale),
     ),
   )
+  const removedAgents = new RemovedAgentBlocks((id) => sessions.scope(id)?.get('conversation')?.blocks)
+  const onBlankRebound = (id: SessionId) => {
+    if (removedAgents.source(id) !== undefined) void managedRoutes.refresh()
+  }
   installMemberModelPickerGuard(
     ctx,
     sessions,
@@ -428,6 +460,13 @@ async function registerUi(ctx: ClientContext): Promise<void> {
     () => feedback.report('member-model-unavailable'),
     () => feedback.report('member-model-check-failed'),
     { routes: managedRoutes.store, settings: settingsScope },
+    (id, target) => {
+      const provider = removedAgents.source(id)
+      if (provider === undefined) return false
+      if (provider === null) feedback.report('agent-check-required')
+      else coordinator.offerForRemovedAgent(id, provider, target)
+      return true
+    },
   )
   installNativeToolRenderer(ctx)
   installAcpApprovalDetailSlot(ctx)
@@ -459,58 +498,10 @@ async function registerUi(ctx: ClientContext): Promise<void> {
       AcpActivityNode,
     ),
   )
-  // Display labels and composer defaults share the Host's deployment catalog. Actions re-read it at dispatch.
-  const fetchCatalog = async () => {
-    const result = await ctx.remote.models.catalog()
-    return result.ok ? result.value : null
-  }
-  let displayCatalog: ReturnType<typeof fetchCatalog> | undefined
-  const displayListeners = new Set<() => void>()
-  const loadModelCatalog = () => {
-    if (displayCatalog) return displayCatalog
-    const reading = fetchCatalog().then(
-      (catalog) => {
-        if (displayCatalog !== reading) return null
-        if (!catalog) displayCatalog = undefined
-        return catalog
-      },
-      () => {
-        if (displayCatalog === reading) displayCatalog = undefined
-        return null
-      },
-    )
-    displayCatalog = reading
-    return reading
-  }
-  const getDefaultSelection = async () => (await loadModelCatalog())?.default
-  const composerDefault = {
-    getDefaultProvider: async () => (await getDefaultSelection())?.provider,
-    watchDefaultProvider: (changed: () => void) => {
-      displayListeners.add(changed)
-      return () => {
-        displayListeners.delete(changed)
-      }
-    },
-  }
-  const invalidateCatalog = () => {
-    displayCatalog = undefined
-    for (const changed of displayListeners) changed()
-  }
-  ctx.effect(() => {
-    const disposers = [
-      ctx.remote.$on('settings/document-updated', invalidateCatalog),
-      ctx.remote.$on('llm/adapters-updated', invalidateCatalog),
-      ctx.remote.$on('llm/models-updated', invalidateCatalog),
-      ctx.remote.$on('credentials/record-updated', invalidateCatalog),
-      ctx.remote.$on('credentials/reference-updated', invalidateCatalog),
-      ctx.on('connection/reset', invalidateCatalog),
-    ]
-    return () => {
-      for (const dispose of disposers) dispose()
-    }
-  }, 'dsh-acp: displayed model catalog')
+  // Only display and default selection share the native directory. Actions revalidate at dispatch.
+  const { connect, defaults, modelCatalog } = createComposerCatalog()
   const transitionModelLabels = {
-    loadModelCatalog,
+    modelCatalog,
     profileName: (provider: string) => {
       const profiles = settingsScope.getSnapshot().value?.agents
       const id = Object.keys(profiles ?? {}).find((candidate) => `acp-${candidate}` === provider)
@@ -540,7 +531,7 @@ async function registerUi(ctx: ClientContext): Promise<void> {
         order: 87,
         locale: 'acpActivity',
         inject: () => ({
-          ...composerDefault,
+          defaults,
           hooks: { routeOwnership: managedRoutes.store, agentSettings: settingsScope },
         }),
       },
@@ -615,7 +606,7 @@ async function registerUi(ctx: ClientContext): Promise<void> {
     }
   })
   // DSH owns the member tree and model preferences. Only mount the extra actions on demand.
-  ctx.inject(['remote.subagents', 'uiSession', 'uiSession.sessionStatus'], (teamCtx) => {
+  ctx.inject(['remote:subagents', 'uiSession', 'uiSession:sessionStatus'], (teamCtx) => {
     const loadMembers = async (sessionId: SessionId) => {
       const result = await acpRemote.teamMembers(sessionId)
       if (!result.ok) throw Object.assign(new Error(result.error.message), { code: result.error.code })
@@ -678,7 +669,7 @@ async function registerUi(ctx: ClientContext): Promise<void> {
       'dsh-acp: native subagent UI lifecycle',
     )
   })
-  ctx.inject(['uiSession', 'uiSession.sessionStatus'], (approvalCtx) => {
+  ctx.inject(['uiSession', 'uiSession:sessionStatus'], (approvalCtx) => {
     const preview = createApprovalPreview(ctx.sidebarRight, (child) => {
       const binding = sessions.binding(child)
       return approvalDraftRevision(binding && ctx.get('conversation')?.input.for(binding.ctx).state.getSnapshot())
@@ -753,7 +744,7 @@ async function registerUi(ctx: ClientContext): Promise<void> {
       return resolveCrossBackendLocation(
         source,
         workspaces.list.getSnapshot().items,
-        row?.cwd,
+        localSessionDirectory(sessions, source),
         row?.projectionValues?.agentPreset,
       )
     },
@@ -762,8 +753,26 @@ async function registerUi(ctx: ClientContext): Promise<void> {
     (preset) => sourcePresetUnavailable(ctx, preset),
     (repair, child, current) => repair.run(ctx, child, current),
   )
-  ctx.inject(['modelDirectories'], (scope) =>
+  ctx.inject(['modelDirectories'], (scope) => {
+    scope.effect(() => connect(scope.modelDirectories.catalogState), 'dsh-acp: native model directory')
     scope.slots.inject('conversation.input.dock', () =>
+      scope.slots.register(
+        {
+          name: 'conversation.input.dock',
+          id: 'dsh-acp-removed-agent',
+          order: 84,
+          locale: 'acpActivity',
+          inject: (sessionId) => ({
+            directory: scope.modelDirectories.directoryFor(sessionId).store,
+            blocks: removedAgents,
+            remote: acpRemote,
+            managed: managedRoutes,
+          }),
+        },
+        RemovedAgentDock,
+      ),
+    )
+    return scope.slots.inject('conversation.input.dock', () =>
       scope.slots.register(
         {
           name: 'conversation.input.dock',
@@ -780,8 +789,8 @@ async function registerUi(ctx: ClientContext): Promise<void> {
         },
         UnroutedHistoryDock,
       ),
-    ),
-  )
+    )
+  })
   ctx.slots.inject('conversation.input.dock', () =>
     ctx.slots.register(
       {
@@ -893,6 +902,7 @@ async function registerUi(ctx: ClientContext): Promise<void> {
         locale: 'acpActivity',
         inject: (sessionId) => ({
           publishDelivery: forComposer(sessionId).delivery.publish,
+          onBlankRebound,
           remote: acpRemote,
           sessionAccessSource,
           streamFactory: ctx.remote,
@@ -914,8 +924,7 @@ async function registerUi(ctx: ClientContext): Promise<void> {
         inject: (sessionId) => {
           const { planOpen, review } = forComposer(sessionId)
           return {
-            getDefaultSelection,
-            watchDefaultProvider: composerDefault.watchDefaultProvider,
+            defaults,
             hooks: {
               routeOwnership: managedRoutes.store,
               accountSettings: settingsScope,
@@ -939,7 +948,7 @@ async function registerUi(ctx: ClientContext): Promise<void> {
   installNativePermissionControl(
     ctx,
     managedRoutes,
-    composerDefault,
+    defaults,
     () => feedback.report('agent-permission-mode'),
     createAcpPermissionRenderer({
       routes: managedRoutes,
@@ -951,8 +960,7 @@ async function registerUi(ctx: ClientContext): Promise<void> {
       sessionAccessSource,
       nativeStopLabel,
       feedback,
-      getDefaultSelection,
-      composerDefault,
+      defaults,
     }),
   )
 }
@@ -960,7 +968,7 @@ async function registerUi(ctx: ClientContext): Promise<void> {
 /** Mount the generated namespace before starting the fiber that consumes it. */
 export async function apply(ctx: ClientContext): Promise<() => Promise<void>> {
   const disposeRemote = await ctx.remote.$mount(contribution)
-  const ui = ctx.inject([...inject, 'remote.dshAcp'], registerUi)
+  const ui = ctx.inject([...inject, 'remote:dshAcp'], registerUi)
   try {
     await ui
   } catch (error) {

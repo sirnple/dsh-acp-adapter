@@ -338,7 +338,7 @@
 }
 
 @container acp-audit (max-width: 720px) {
-  .split:has(.details) .tablePane {
+  .tablePane[data-details-open] {
     display: none;
   }
   .details {
@@ -364,6 +364,9 @@
 }
 
 @container audit-table (max-width: 520px) {
+  .eventColumn:lang(zh) {
+    width: 82px;
+  }
   .event {
     vertical-align: top;
   }

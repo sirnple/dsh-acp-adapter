@@ -5,6 +5,7 @@ import type { AcpReviewHistoryPage, AcpReviewHistoryResponse } from '../contract
 import type {
   AcpRemoteServiceDeps,
   AcpAgentSessionControlLike,
+  CanWriteSessionOption,
   AcpRecoveryAdapterLike,
   ResolvedDeps,
 } from './dependencies.ts'
@@ -17,6 +18,8 @@ export type {
 } from './dependencies.ts'
 export type { AcpProbeSnapshotLike } from './provider-health.ts'
 import { AgentHealth } from './health.ts'
+import { renameAgent } from './rename-agent.ts'
+import type { AcpAgentConfig } from '../contract/agent-config.ts'
 import { SessionJournal } from './journal.ts'
 import { RemoteTeams } from './teams.ts'
 import { RemoteAccess, validateSessionId } from './access.ts'
@@ -94,7 +97,7 @@ export class AcpRemoteService extends TypertRemoteService {
 
   // Cordis scopes this.ctx to the active Gateway invocation; it must be read on the method receiver.
   private get access(): RemoteAccess {
-    return new RemoteAccess(this.ctx, this.resolved.ownedSessionReadGate)
+    return new RemoteAccess(this.ctx, this.resolved.ownedSessionReadGate, this.resolved.sessionDeletion)
   }
 
   private get journal(): SessionJournal {
@@ -156,7 +159,7 @@ export class AcpRemoteService extends TypertRemoteService {
     await this.resolved.selectBlankSessionModel(id, target, authorize, sourceId)
   }
 
-  /** Restore the session after a provisional native cross-provider choice. */
+  /** Restore a provisional choice after a rejected model switch or a handoff. */
   @Remote({ resources: { session: (id) => SessionId(id) } })
   async restoreHandoffSource(id: string, source: AcpHandoffTarget, target: AcpHandoffTarget): Promise<void> {
     validateSessionId(id)
@@ -174,6 +177,31 @@ export class AcpRemoteService extends TypertRemoteService {
     authorize()
     if (!this.resolved.restoreHandoffSource) throw acpRemoteFailure('config', 'Session restoration is unavailable.')
     await this.resolved.restoreHandoffSource(id, source, target, authorize)
+  }
+
+  /** Move one profile and its saved environment without returning its values. */
+  @Remote
+  async renameAgent(
+    sourceId: string,
+    targetId: string,
+    expectedRevision: number,
+    profile: AcpAgentConfig,
+    remove: readonly string[],
+  ): Promise<void> {
+    const principal = principalOf(this.ctx.invocation)
+    const authorize = () => {
+      if (
+        !this.access.canManageSettings(principal) ||
+        (principal !== undefined &&
+          this.ctx.get('remoteAccess')?.decide({
+            principal,
+            action: 'dshAcp/renameAgent',
+            resources: [{ kind: 'global' }],
+          }).kind !== 'allow')
+      )
+        throw acpRemoteFailure('user-rejected', 'Host settings access is required to rename an Agent')
+    }
+    await renameAgent(this.ctx, authorize, sourceId, targetId, expectedRevision, profile, remove)
   }
 
   /** Report local storage totals only to a Host settings manager. */
@@ -357,7 +385,7 @@ export class AcpRemoteService extends TypertRemoteService {
   /** Read a bounded sidecar page. Raw payloads never cross the Remote boundary. */
   @Remote
   async auditTimeline(sessionId: string, request?: AcpAuditTimelineRequest): Promise<AcpAuditTimelinePage> {
-    return this.journal.auditTimeline(sessionId, request)
+    return this.access.deliver(sessionId, this.journal.auditTimeline(sessionId, request))
   }
 
   /** Opening snapshot for the activity panel. Authorization is deliberately
@@ -477,8 +505,10 @@ export class AcpRemoteService extends TypertRemoteService {
   async ownedProviderRoutes(): Promise<AcpOwnedRoutesView> {
     const history = await this.resolved.bindingFacts?.listBoundProviders?.()
     const generations = this.resolved.registry.registeredProviderGenerations?.()
+    const reinstalled = this.resolved.registry.reinstalledProviders?.()
     return {
       providers: [...(this.resolved.registry.registeredProviders?.() ?? [])].sort(),
+      ...(reinstalled?.length && { reinstalledProviders: [...reinstalled].sort() }),
       ...(generations === undefined ? {} : { generations }),
       ...(this.resolved.registry.switchableProviders
         ? { switchableProviders: this.resolved.registry.switchableProviders() }
@@ -511,7 +541,10 @@ export class AcpRemoteService extends TypertRemoteService {
   async agentSessionSnapshot(sessionId: string): Promise<AcpAgentSessionSnapshotView> {
     await this.access.requireOwnedSessionAccess(sessionId)
     const adapter = await this.agentSessionControlFor(sessionId)
-    return await preserveAcpFailure(() => adapter.agentSessionSnapshot(sessionId))
+    return this.access.deliver(
+      sessionId,
+      preserveAcpFailure(() => adapter.agentSessionSnapshot(sessionId)),
+    )
   }
 
   /** Subscribe before reading: creation or a config notification cannot fall into the opening gap. */
@@ -540,6 +573,8 @@ export class AcpRemoteService extends TypertRemoteService {
     ) {
       throw acpRemoteFailure('user-rejected', 'ACP Agent session access is not authorized')
     }
+    using observer = this.resolved.sessionDeletion?.observe(sessionId)
+    if (observer) signal = AbortSignal.any([signal, observer.signal])
     let dirty = true
     let wake: (() => void) | undefined
     const notify = (): void => {
@@ -573,6 +608,7 @@ export class AcpRemoteService extends TypertRemoteService {
           preview ??
           (adapter === undefined ? null : await preserveAcpFailure(() => adapter.agentSessionSnapshot(sessionId)))
         if (signal.aborted) break
+        if (!this.access.callerCanReadSession(sessionId)) break
         const key = JSON.stringify(snapshot)
         if (key === previous) continue
         // A reconnected composer can release its pending send from this frame even
@@ -581,7 +617,7 @@ export class AcpRemoteService extends TypertRemoteService {
           await this.flushFirstTurnSelection(sessionId)
         }
         if (signal.aborted) break
-        if (!this.access.callerCanReadSession(sessionId) || !(await changes.canRead(sessionId)))
+        if (!(await changes.canRead(sessionId)) || !this.access.callerCanReadSession(sessionId))
           throw acpRemoteFailure('user-rejected', 'ACP Agent session access is not authorized')
         if (signal.aborted) break
         // A disconnect, directory withdrawal or binding switch during the read supersedes this frame.
@@ -602,17 +638,24 @@ export class AcpRemoteService extends TypertRemoteService {
     request: AcpAgentSessionOptionWrite,
     signal?: AbortSignal,
   ): Promise<AcpAgentSessionSnapshotView> {
-    const sessionId = typeof target === 'string' ? target : target.sessionId
-    const principal = principalOf(this.ctx.invocation)
-    const canSelectModel = () =>
-      this.access.sessionActionAllowed(sessionId, principal, 'session/selectModel') &&
-      this.access.sessionActionAllowed(sessionId, principal, 'dshAcp/setAgentSessionOption')
     if (typeof target !== 'string') {
       return await this.writeFirstTurnSelection(target, request, signal)
     }
+    const sessionId = target
+    const principal = principalOf(this.ctx.invocation)
+    const currentSession = () => this.ctx.get('sessions', false)?.get(SessionId(sessionId))
+    const owner = currentSession()
+    const canWrite: CanWriteSessionOption = (kind) =>
+      currentSession() === owner &&
+      this.access.sessionActionAllowed(sessionId, principal, 'dshAcp/setAgentSessionOption') &&
+      (kind === 'option' || this.access.sessionActionAllowed(sessionId, principal, 'session/selectModel'))
     await this.access.requireOwnedSessionAccess(sessionId)
     const adapter = await this.agentSessionControlFor(sessionId)
-    return await preserveAcpFailure(() => adapter.setAgentSessionOption(sessionId, request, canSelectModel, signal))
+    if (!canWrite('option')) throw acpRemoteFailure('user-rejected', 'The session setting cannot be changed')
+    return this.access.deliver(
+      sessionId,
+      preserveAcpFailure(() => adapter.setAgentSessionOption(sessionId, request, canWrite, signal)),
+    )
   }
 
   @Remote({ resources: { session: (target) => SessionId(target.sessionId) } })
@@ -679,6 +722,7 @@ export class AcpRemoteService extends TypertRemoteService {
       this.resolved.recoveryStateStore === null ? undefined : await this.resolved.recoveryStateStore.read(sessionId)
     const view = persisted ?? healthyRecoveryView(sessionId)
     const waitStage = includeWaitStage === true ? this.resolved.recoveryStateStore?.waitStage?.(sessionId) : undefined
+    this.access.requireReadable(sessionId)
     return waitStage ? { ...view, waitStage } : view
   }
 
@@ -691,10 +735,13 @@ export class AcpRemoteService extends TypertRemoteService {
       typeof sessionId !== 'string' ||
       sessionId.length === 0 ||
       sessionId.length > 256 ||
+      !this.access.callerCanReadSession(sessionId) ||
       !(await changes.canRead(sessionId))
     ) {
       throw acpRemoteFailure('user-rejected', 'ACP recovery access is not authorized for this DSH session')
     }
+    using observer = this.resolved.sessionDeletion?.observe(sessionId)
+    if (observer) signal = AbortSignal.any([signal, observer.signal])
     let dirty = true
     let wake: (() => void) | undefined
     const notify = (): void => {
@@ -715,6 +762,7 @@ export class AcpRemoteService extends TypertRemoteService {
         dirty = false
         const snapshot = await this.recoverySnapshot(sessionId)
         if (signal.aborted) break
+        if (!this.access.callerCanReadSession(sessionId)) break
         const key = JSON.stringify(snapshot)
         if (key === previous) continue
         yield { type: previous === undefined ? 'opened' : 'changed', snapshot }
@@ -748,6 +796,7 @@ export class AcpRemoteService extends TypertRemoteService {
     this.recoveryOperations.add(sessionId)
     try {
       const adapter = await this.recoveryAdapterFor(sessionId)
+      this.access.requireReadable(sessionId)
       await preserveAcpFailure(() => operation(adapter))
       return await this.recoverySnapshot(sessionId)
     } finally {
@@ -774,6 +823,12 @@ export class AcpRemoteService extends TypertRemoteService {
    */
   @Remote('backendOf')
   async backendOf(sessionId: string): Promise<AcpBackendState> {
+    const access = this.access
+    access.requireReadable(sessionId)
+    return access.deliver(sessionId, this.readBackend(sessionId))
+  }
+
+  private async readBackend(sessionId: string): Promise<AcpBackendState> {
     // This query intentionally includes native/blank sessions so the model
     // picker can decide whether an ACP switch must create a new DSH session.
     const facts = this.resolved.backendFacts
@@ -786,8 +841,16 @@ export class AcpRemoteService extends TypertRemoteService {
         ),
       )
     }
-    const bound = await facts.readBindingProvider(sessionId)
-    if (bound !== undefined) return { state: 'established', provider: bound, acpBinding: true }
+    const bound = facts.readBindingOwner
+      ? await facts.readBindingOwner(sessionId)
+      : { provider: await facts.readBindingProvider(sessionId), replacedAgent: undefined }
+    if (bound?.provider !== undefined)
+      return {
+        state: 'established',
+        provider: bound.provider,
+        acpBinding: true,
+        ...(bound.replacedAgent && { replacedAgent: true as const }),
+      }
     try {
       const header = await facts.peekHeaderProvider(sessionId)
       return header === undefined ? { state: 'blank' } : { state: 'established', provider: header }

@@ -79,8 +79,8 @@ describe('ACP permission trigger stability while typing', () => {
     await routes.refresh()
     const selection = { provider: 'acp-managed', model: 'a' }
     const defaults = {
-      getDefaultProvider: async () => selection.provider,
-      watchDefaultProvider: () => () => {},
+      getSnapshot: () => selection,
+      subscribe: () => () => {},
     }
     const snapshot = {
       sessionId: 'session-source',
@@ -141,7 +141,6 @@ describe('ACP permission trigger stability while typing', () => {
       selector(React.useSyncExternalStore(subscribe, () => routesSnapshot))
     const t = translate()
     const feedback = { report: vi.fn() }
-    const getDefaultSelection = async () => selection
     const Native = () => React.createElement('button', { 'data-native-permission': 'true' }, 'native')
     const renderAcp = (nativeProps: Record<string, unknown>) =>
       React.createElement(MountedAcpAgentControl, {
@@ -157,8 +156,7 @@ describe('ACP permission trigger stability while typing', () => {
         useAgentSettings,
         nativeStopLabel: () => 'Stop',
         feedback,
-        getDefaultSelection,
-        ...defaults,
+        defaults,
       } as never)
 
     let typeDraft: ((next: string) => void) | undefined

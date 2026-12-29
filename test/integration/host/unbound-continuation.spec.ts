@@ -115,7 +115,11 @@ async function harness(
     sidecar,
   )
   ctx.llm.registerAdapter([routeId], adapter)
-  const agent = await ctx.agentLoop.create(sessionId, { provider: routeId, model: 'scripted' }, { cwd: root })
+  const { agent } = await ctx.agents.create({
+    sessionId,
+    agentOptions: { provider: routeId, model: 'scripted' },
+    meta: { cwd: root },
+  })
   cleanup.push(() => adapter.disposeSession({ id: agent.session.id, identity: agent.session }))
   const lastTurnEnd = () => agent.session.snapshotEvents().findLast((event) => event.type === 'turn/end')
   return { ctx, agent, sidecar, prompts, lastTurnEnd }
@@ -206,13 +210,12 @@ describe('same-profile continuation of a session ACP never bound', () => {
       h.agent.inbox.append('next-turn', pending)
       const source = h.agent.session
       const id = SessionId('queued-fork')
+      // The in-memory AgentLoop service has no durable fork handle.
       const { header, options } = buildForkCreation(source.readonlyView(), id, {
         at: source.snapshotEvents().at(-1)!.seq,
       })
-      const child = await h.ctx.agents.create({
-        sessionId: id,
-        meta: header,
-        ...options,
+      const data = await h.ctx.sessionData.create(id, header, options)
+      const child = await h.ctx.agents.createFromData(data, {
         agentOptions: { provider: 'acp-unbound', model: 'scripted' },
       })
       try {

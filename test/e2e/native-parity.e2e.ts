@@ -22,7 +22,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { createUserMessage, LlmAdapter } from '@deepseek-ai/dsh-llm'
 import { connectFreshWorkspace, writeComposerDraft } from '#host-support'
 import { launchAdapterWorld, installedAdapterDirectory, root } from './scaffold.ts'
-import { backToPluginList, openAcpPluginDetail, returnToConversation } from './plugin-panel.helpers.ts'
+import { leavePluginDetail, openAcpPluginDetail, returnToConversation } from './plugin-panel.helpers.ts'
 import { createAcpSidecar } from '../../src/persistence/sidecar.ts'
 import { nativeParityProfiles } from '../../scripts/e2e-shards.ts'
 import {
@@ -821,9 +821,20 @@ describe.each(profiles)('native product parity: %s protocol fixture', (profile) 
       await panel.locator('tbody tr').click()
       const details = panel.getByRole('complementary')
       await details.getByText('not-found', { exact: true }).waitFor()
-      await panel.getByRole('searchbox', { name: 'Search loaded records', exact: true }).fill('not-found')
+      const search = panel.getByRole('searchbox', { name: 'Search loaded records', exact: true })
+      await search.fill('not-found')
       expect(await panel.locator('tbody tr').count()).toBe(1)
       await panel.getByRole('button', { name: 'Operations', exact: true }).click()
+      // The old Issues page also has one matching row. Wait for both
+      // permission records to arrive with the file error on the new page.
+      await panel
+        .getByRole('status')
+        .filter({ hasText: /1 matched · 3 loaded$/ })
+        .waitFor()
+      expect(await search.inputValue()).toBe('not-found')
+      expect(await panel.locator('tbody tr').count()).toBe(1)
+      expect(await panel.locator('tbody tr').innerText()).toContain('/missing-diagnostic-fixture')
+      await search.fill('')
       await expect.poll(() => panel.locator('tbody tr').count()).toBe(3)
       expect(await panel.innerText()).toContain('Allowed this operation')
       expect(await panel.innerText()).toContain('Rejected this operation')
@@ -920,7 +931,7 @@ describe.each(profiles)('native product parity: %s protocol fixture', (profile) 
       const detail = await openAcpPluginDetail(page, 'zh')
       const version = JSON.parse(readFileSync(join(installedAdapterDirectory, 'package.json'), 'utf8')).version
       await detail.getByText(`v${version}`, { exact: true }).waitFor()
-      await backToPluginList(detail, 'zh')
+      await leavePluginDetail(detail, 'zh')
       await returnToConversation(page)
       const chinesePanel = await openAudit(page, 'zh')
       await chinesePanel.getByRole('button', { name: '异常', exact: true }).waitFor()
@@ -1337,7 +1348,9 @@ describe.each(profiles)('native product parity: %s protocol fixture', (profile) 
             exact: true,
           })
           .click()
-        await panel.getByRole('button', { name: /Submit|Send/ }).click()
+        await panel
+          .getByRole('button', { name: profile === 'codex' ? 'Confirm session access' : 'Submit', exact: true })
+          .click()
       } else await panel.getByRole('button', { name: 'Allow once', exact: true }).click()
       await settled
       await page.getByText('E2E_HOST_TOOLS_DONE', { exact: true }).waitFor()
@@ -1362,6 +1375,9 @@ describe.each(profiles)('native product parity: %s protocol fixture', (profile) 
       if (profile === 'codex') {
         const text = await approval.innerText()
         expect(text).toContain('DSH tool "present"')
+        expect(text).toContain('delivery.txt')
+        expect(text).toContain('sales.xlsx')
+        expect(text).toContain('Sales report')
         mkdirSync(join(root, '.local/ui-review'), { recursive: true })
         const originalViewport = page.viewportSize()
         for (const theme of ['light', 'dark']) {
@@ -1369,7 +1385,7 @@ describe.each(profiles)('native product parity: %s protocol fixture', (profile) 
           await expect.poll(() => page.evaluate(() => document.documentElement.style.colorScheme)).toBe(theme)
           for (const width of [1680, 680]) {
             await page.setViewportSize({ width, height: 1000 })
-            const card = approval.locator('section')
+            const card = approval
             // DSH collapses the side panels after the viewport resize event.
             await expect
               .poll(() => card.evaluate((el) => el.clientWidth > 0 && el.scrollWidth <= el.clientWidth))
@@ -1394,7 +1410,9 @@ describe.each(profiles)('native product parity: %s protocol fixture', (profile) 
           exact: true,
         })
         .click()
-      await approval.getByRole('button', { name: /Submit|Send/ }).click()
+      await approval
+        .getByRole('button', { name: profile === 'codex' ? 'Confirm ongoing access' : 'Submit', exact: true })
+        .click()
     } else await approval.getByRole('button', { name: 'Allow once', exact: true }).click()
     const id = await settled
     const deliveries = events
@@ -1827,7 +1845,11 @@ describe.each(profiles)('native product parity: %s protocol fixture', (profile) 
         expect(await generic.locator('[data-diff]').count()).toBe(0)
         await generic.getByText('E2E_RESULT_ONLY', { exact: true }).first().waitFor({ timeout: 5000 })
         await write.click()
-        await activity.getByRole('button', { name: /^Edit.*full\.txt/ }).click()
+        const edit = activity.getByRole('button', { name: /^Edit.*full\.txt/ })
+        // Keep mouse coverage on the other fixtures. Enter and Space must load
+        // the same deferred record even when the native row emits no click.
+        if (profile === 'codex') await edit.press(round === 0 ? 'Enter' : 'Space')
+        else await edit.click()
         if (round === 0) {
           await activity
             .getByText('Could not load details. Your conversation is unaffected.', { exact: true })

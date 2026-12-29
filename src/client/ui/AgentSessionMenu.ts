@@ -172,11 +172,13 @@ export function AgentSessionMenu({
   const summary = agentControlSummary(groups, primaryGroup, inlineGroups, preferredSetting)
   const secondary = !unconfirmed && summary.visible
   const compactLabel = !primaryGroup && secondary ? secondary.name : label
-  const toggleLabel = (group: AgentControlGroup, prefix = '') =>
+  const toggleLabel = (group: AgentControlGroup, prefix?: ReactNode) =>
     h('span', { className: css.toggleLabel }, prefix, h('span', null, group.name), ' ', group.current)
   const showName = primaryGroup && secondary && showAgentToggleName(secondary)
+  const separator = h('span', { className: css.separator }, ' · ')
   const main = primaryGroup?.choices.find((choice) => choice.current)
   const warn = bypassChoice(primaryGroup, main)
+  const compactIcon = !warn && agentIcon
   const title = [
     ...(primaryGroup ? [primaryGroup.name, label] : [t('agentControlTooltip')]),
     ...summary.details,
@@ -301,6 +303,8 @@ export function AgentSessionMenu({
             type: 'button',
             'data-acp-agent-menu-trigger': inlineSetting === undefined ? '' : undefined,
             'data-acp-expanded-setting': inlineSetting,
+            'data-with-summary': secondary ? '' : undefined,
+            'data-with-agent-icon': compactIcon ? '' : undefined,
             'aria-label': !unconfirmed && (inlineSetting || secondary) ? title : undefined,
             'aria-description': status,
             'aria-busy': disabled || undefined,
@@ -319,20 +323,25 @@ export function AgentSessionMenu({
             { className: css.triggerIcon, 'aria-hidden': true },
             controlIcon(primaryGroup ?? summary.visible, main, 16, 'trigger'),
           ),
-          !warn && agentIcon && h('span', { className: css.compactAgentIcon, 'aria-hidden': true }, agentIcon),
+          compactIcon && h('span', { className: css.compactAgentIcon, 'aria-hidden': true }, compactIcon),
           h(
             'span',
-            { className: css.triggerLabel },
-            inlineSetting && primaryGroup && showAgentToggleName(primaryGroup)
-              ? toggleLabel(primaryGroup)
-              : compactLabel,
-          ),
-          secondary &&
+            { className: css.triggerText },
             h(
               'span',
-              { className: css.summary, 'data-acp-option-summary': secondary.id },
-              showName ? toggleLabel(secondary, ' · ') : ' · ' + secondary.current,
+              { className: css.triggerLabel },
+              inlineSetting && primaryGroup && showAgentToggleName(primaryGroup)
+                ? toggleLabel(primaryGroup)
+                : compactLabel,
             ),
+            secondary &&
+              h(
+                'span',
+                { className: css.summary, 'data-acp-option-summary': secondary.id },
+                showName ? toggleLabel(secondary, separator) : separator,
+                !showName && secondary.current,
+              ),
+          ),
           secondary && summary.more > 0 && h('span', { className: css.more }, '+' + summary.more),
           h(IconChevronDownOutlineRegular, {
             size: 12,

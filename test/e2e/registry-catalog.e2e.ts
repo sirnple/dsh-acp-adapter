@@ -1,26 +1,46 @@
 import type { AcpAgentConfig } from '../../src/contract/agent-config.ts'
 import type { AcpRemoteService } from '../../src/remote/service.ts'
 import { required } from './required.ts'
+import type { Locator, Page } from 'playwright'
 import type { TestBrowser } from './browser.ts'
 import { launchBrowser, newEnglishPage } from './browser.ts'
 import { join } from 'node:path'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { it, expect, vi } from 'vitest'
-import { connectFreshWorkspace, writeComposerDraft } from '#host-support'
+import { connectFreshWorkspace, settleResponsiveLayout, writeComposerDraft } from '#host-support'
 import { launchAdapterWorld, root } from './scaffold.ts'
 import { expectCatalogMenuFits } from './catalog-menu.helpers.ts'
-import { backToPluginList, manageAgent, openAcpPluginDetail, openNativeSettings } from './plugin-panel.helpers.ts'
+import { leavePluginDetail, manageAgent, openAcpPluginDetail, openNativeSettings } from './plugin-panel.helpers.ts'
+
+async function resizePlugins(page: Page, viewport: { width: number; height: number }) {
+  await page.setViewportSize(viewport)
+  await settleResponsiveLayout(page)
+}
+
+async function checkPluginGuide(detail: Locator, locale: 'en' | 'zh') {
+  const english = locale === 'en'
+  await detail.getByRole('tab', { name: english ? 'Overview' : '概述', exact: true }).click()
+  await detail.getByRole('link', { name: english ? 'Connect an Agent' : '连接 Agent', exact: true }).waitFor()
+  await detail.getByRole('tab', { name: english ? 'Settings' : '设置', exact: true }).click()
+  await detail.locator('[data-dsh-acp-panel]').waitFor()
+}
 
 it('focuses the invalid executable and explains where to put arguments in both narrow-screen locales', async () => {
   const host = await launchAdapterWorld()
   let browser: TestBrowser | undefined
   try {
     browser = await launchBrowser({ headless: true, channel: process.env.DSH_E2E_BROWSER_CHANNEL })
-    const page = await newEnglishPage(browser)
+    const page = await browser.newPage({
+      viewport: { width: 1440, height: 960 },
+      locale: 'en-US',
+      timezoneId: 'Asia/Shanghai',
+      isMobile: true,
+      hasTouch: true,
+    })
     await page.goto(host.authenticatedUrl)
     await connectFreshWorkspace(page, host.workspaceCwd)
     const detail = await openAcpPluginDetail(page)
-    await page.setViewportSize({ width: 390, height: 844 })
+    await resizePlugins(page, { width: 390, height: 844 })
     for (const [locale, add, settings, save, cancel, error] of [
       ['en', 'Add Agent', 'Connection settings', 'Save', 'Cancel', 'Enter each argument on its own line in Arguments.'],
       ['zh', '添加 Agent', '连接设置', '保存', '取消', '在“启动参数”中每行填写一个参数。'],
@@ -41,7 +61,8 @@ it('focuses the invalid executable and explains where to put arguments in both n
       expect(await advanced.getAttribute('aria-expanded')).toBe('true')
       expect(await executable.getAttribute('aria-invalid')).toBe('true')
       const description = required(await executable.getAttribute('aria-describedby'))
-      expect(await detail.locator(`[id="${description}"]`).innerText()).toContain(error)
+      const message = detail.locator(`[id="${description}"]`)
+      expect(await message.innerText()).toContain(error)
       const box = required(await executable.boundingBox())
       expect(box.y).toBeGreaterThanOrEqual(0)
       expect(box.y + box.height).toBeLessThanOrEqual(844)
@@ -52,6 +73,12 @@ it('focuses the invalid executable and explains where to put arguments in both n
           animations: 'disabled',
         })
       }
+      expect(
+        await message.evaluate((node) => {
+          const { left, top, bottom, width } = node.getBoundingClientRect()
+          return [top + 1, bottom - 1].every((y) => node.contains(document.elementFromPoint(left + width / 2, y)))
+        }),
+      ).toBe(true)
       await executable.fill('/opt/My Agent/bin/agent')
       await expect.poll(() => executable.getAttribute('aria-invalid')).toBe(null)
       await detail.getByRole('button', { name: cancel, exact: true }).click()
@@ -84,20 +111,19 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
     const health = vi.spyOn(host.ctx.get('dshAcp') as AcpRemoteService, 'health')
     // The Host also discovers models in the background. Count only checks requested by the panel.
     const checkedAgents = () => health.mock.calls.flatMap(([request]) => (request?.recheck ? [request.agentId] : []))
-    await detail.getByRole('link', { name: 'Connect an Agent', exact: true }).waitFor()
+    await checkPluginGuide(detail, 'en')
     await detail
       .getByText('Install the Agent CLI on the computer running DSH and sign in if required.', { exact: true })
       .waitFor()
     const addButton = detail.getByRole('button', { name: 'Add Agent', exact: true })
-    await page.setViewportSize({ width: 390, height: 844 })
-    await page.locator('[data-sidebar-collapsed="true"]').waitFor()
+    await resizePlugins(page, { width: 390, height: 844 })
     // A fresh user can reach the primary task without scrolling past repository docs.
     const addBounds = required(await addButton.boundingBox(), 'Add Agent bounds')
     expect(addBounds.y).toBeGreaterThanOrEqual(0)
     expect(addBounds.y + addBounds.height).toBeLessThanOrEqual(844)
     mkdirSync(join(root, '.local/registry-ui'), { recursive: true })
     await page.screenshot({ path: join(root, '.local/registry-ui/get-started-390-en.png'), animations: 'disabled' })
-    await page.setViewportSize({ width: 1680, height: 1000 })
+    await resizePlugins(page, { width: 1680, height: 1000 })
     await addButton.click()
     const menu = page.getByRole('menu')
     const testedNames = ['Devin', 'Codebuddy Code', 'Codex', 'Claude Agent', 'Google Antigravity', 'OpenCode']
@@ -114,6 +140,10 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
       .poll(() => menu.getByRole('menuitem').allTextContents())
       .toEqual(['Google Antigravity', 'Add manually'])
     await expectCatalogMenuFits(menu)
+    await search.fill('ＡＧＹ　Ｇｏｏｇｌｅ')
+    await expect
+      .poll(() => menu.getByRole('menuitem').allTextContents())
+      .toEqual(['Google Antigravity', 'Add manually'])
     await search.fill('no-such-cli')
     await page.getByText('No matches. You can add an Agent manually.').waitFor()
     await expectCatalogMenuFits(menu)
@@ -178,7 +208,7 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
       { width: 900, height: 600 },
       { width: 390, height: 500 },
     ]) {
-      await page.setViewportSize(viewport)
+      await resizePlugins(page, viewport)
       await addButton.click()
       await expectCatalogMenuFits(menu)
       const rowsViewport = menu.locator(':scope > [role="presentation"]').first()
@@ -231,8 +261,8 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
     // Escape closes the foreground catalog menu; return to the Plugins inventory.
     await menu.waitFor({ state: 'hidden' })
     await detail.waitFor({ state: 'visible' })
-    await page.setViewportSize({ width: 1680, height: 1000 })
-    await backToPluginList(detail)
+    await resizePlugins(page, { width: 1680, height: 1000 })
+    await leavePluginDetail(detail)
     detail = await openAcpPluginDetail(page)
     const select = async (name: string | RegExp) => {
       await detail.getByRole('button', { name: 'Add Agent', exact: true }).click()
@@ -249,12 +279,11 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
     const guide = detail.getByRole('link', { name: 'View installation guide', exact: true })
     expect(await guide.getAttribute('href')).toBe('https://github.com/agentclientprotocol/claude-agent-acp')
     expect(await detail.innerText()).not.toContain('claude-agent-acp-darwin-')
-    await page.setViewportSize({ width: 390, height: 844 })
-    await page.locator('[data-sidebar-collapsed="true"]').waitFor()
+    await resizePlugins(page, { width: 390, height: 844 })
     await guide.scrollIntoViewIfNeeded()
     await page.screenshot({ path: join(root, '.local/registry-ui/claude-binary-390-en.png'), animations: 'disabled' })
     await detail.getByRole('button', { name: 'Cancel', exact: true }).click()
-    await page.setViewportSize({ width: 1680, height: 1000 })
+    await resizePlugins(page, { width: 1680, height: 1000 })
     await select(/^Google Antigravity$/)
     const agyGuideUrl = 'https://antigravity.google/docs/cli/acp'
     expect(await guide.getAttribute('href')).toBe(agyGuideUrl)
@@ -326,7 +355,7 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
       .fill(
         `HOME=${host.workspaceCwd}\nFAST_AGENT_MODEL=my-choice\nMOCK_SCENARIO=regression\nMOCK_MODEL_THOUGHT_LEVELS={"mock-model-a":["high","medium","low"]}`,
       )
-    await page.setViewportSize({ width: 390, height: 844 })
+    await resizePlugins(page, { width: 390, height: 844 })
     await detail.getByText('Default reasoning effort', { exact: true }).click()
     await detail.getByLabel('Default effort ID for this Agent').fill('medium')
     await detail.getByRole('button', { name: 'Set effort for a model' }).click()
@@ -345,7 +374,7 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
         animations: 'disabled',
       })
     }
-    await page.setViewportSize({ width: 1680, height: 1000 })
+    await resizePlugins(page, { width: 1680, height: 1000 })
     await detail.getByLabel('Executable', { exact: true }).fill(process.execPath)
     await detail.getByLabel('Arguments', { exact: true }).fill(join(root, 'test/mock-agent/mock-agent.ts'))
     await detail.getByRole('button', { name: 'Save', exact: true }).click()
@@ -355,11 +384,13 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
       .getByText('Connection check passed', { exact: true })
       .waitFor()
     expect(checkedAgents()).toEqual(['my-fast'])
-    const saved = (
-      host.ctx.settings.describe().find((row) => row.ns === 'dsh-acp-adapter')?.value as {
-        agents: Record<string, AcpAgentConfig>
-      }
-    ).agents['my-fast']
+    const savedAgent = (id: string) =>
+      (
+        host.ctx.settings.describe().find((row) => row.ns === 'dsh-acp-adapter')?.value as {
+          agents: Record<string, AcpAgentConfig>
+        }
+      ).agents[id]
+    const saved = savedAgent('my-fast')
     expect(saved.runtime).toBeUndefined()
     expect(saved.catalogId).toBe('fast-agent')
     expect(saved.env.FAST_AGENT_MODEL).toBe('my-choice')
@@ -380,7 +411,7 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
     ] as const) {
       await host.ctx.settings.replace('locale', { preference: locale })
       await host.ctx.settings.replace('ui-theme', { preference: theme })
-      await page.setViewportSize({ width, height: width === 390 ? 844 : 940 })
+      await resizePlugins(page, { width, height: width === 390 ? 844 : 940 })
       await expect.poll(() => page.evaluate(() => document.documentElement.style.colorScheme)).toBe(theme)
       const select = detail.getByRole('combobox', {
         name: locale === 'en' ? 'Default for this Agent' : '通用档位',
@@ -398,7 +429,7 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
     }
     await host.ctx.settings.replace('locale', { preference: 'en' })
     await host.ctx.settings.replace('ui-theme', { preference: 'light' })
-    await page.setViewportSize({ width: 1680, height: 1000 })
+    await resizePlugins(page, { width: 1680, height: 1000 })
     await model.selectOption({ label: 'Mock Model A' })
     await level.selectOption({ label: 'High' })
     await detail.getByRole('button', { name: 'Set effort for a model' }).click()
@@ -416,19 +447,22 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
     await detail.getByRole('button', { name: 'Connection settings', exact: true }).click()
     expect(await detail.getByLabel('Environment', { exact: true }).count()).toBe(0)
     await detail.getByRole('button', { name: /^Environment variables(?: \(\d+\))?$/ }).click()
-    expect(await detail.getByLabel('Environment', { exact: true }).inputValue()).toContain('FAST_AGENT_MODEL=my-choice')
+    // Catalog defaults are editable on creation. Saved values stay on the Host.
+    await detail.getByText('FAST_AGENT_MODEL', { exact: true }).waitFor()
+    expect(await detail.getByLabel('Environment', { exact: true }).inputValue()).toBe('')
+    expect((await page.content()).includes('my-choice')).toBe(false)
     expect(await detail.getByLabel('Arguments', { exact: true }).inputValue()).toBe(
       join(root, 'test/mock-agent/mock-agent.ts'),
     )
     await detail.getByRole('button', { name: 'Cancel', exact: true }).click()
-    await backToPluginList(detail)
+    await leavePluginDetail(detail)
     const settings = await openNativeSettings(page)
     await settings.getByRole('button', { name: 'General', exact: true }).click()
     await settings.getByRole('button', { name: 'English', exact: true }).click()
     await page.getByRole('menuitem', { name: '中文', exact: true }).click()
     await page.getByRole('button', { name: '关闭', exact: true }).click()
     detail = await openAcpPluginDetail(page, 'zh')
-    await detail.getByRole('link', { name: '连接 Agent', exact: true }).waitFor()
+    await checkPluginGuide(detail, 'zh')
     expect(await detail.getByText('在运行 DSH 的电脑上安装 Agent CLI，按需登录。', { exact: true }).count()).toBe(0)
     await detail.getByRole('button', { name: '添加 Agent', exact: true }).click()
     const chineseVerifiedHeading = `已验证适配 · ${testedNames.length}`
@@ -443,7 +477,7 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
       .waitFor()
     await page.getByRole('menuitem', { name: 'Google Antigravity', exact: true }).click()
     expect(await detail.getByRole('link', { name: '查看安装指南', exact: true }).getAttribute('href')).toBe(agyGuideUrl)
-    await page.setViewportSize({ width: 390, height: 844 })
+    await resizePlugins(page, { width: 390, height: 844 })
     await detail.getByRole('button', { name: '连接设置', exact: true }).click()
     const login = detail.getByText(/如需登录.*agy acp --login/)
     await login.scrollIntoViewIfNeeded()
@@ -464,7 +498,7 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
     expect(await detail.getByLabel('可执行命令', { exact: true }).inputValue()).toBe(longCommand)
     await detail.getByRole('button', { name: '取消', exact: true }).click()
     expect(await launchError.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true)
-    await page.setViewportSize({ width: 1680, height: 1000 })
+    await resizePlugins(page, { width: 1680, height: 1000 })
     await detail.getByRole('button', { name: '添加 Agent', exact: true }).click()
     await page.getByRole('menuitem', { name: /^VT Code\s+\S/ }).click()
     await detail.getByText(/请在运行 Agent 的主机安装对应平台的程序/).waitFor()
@@ -503,12 +537,20 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
     await manageAgent(manual, '编辑')
     await detail.getByRole('button', { name: /^环境变量(?:（\d+）)?$/ }).click()
     const env = detail.getByLabel('环境变量', { exact: true })
-    await env.fill((await env.inputValue()).replace(authFile, signedOut))
+    await manual.getByText('MOCK_PROBE_AUTH_FILE', { exact: true }).waitFor()
+    expect(await env.inputValue()).toBe('')
+    expect((await page.content()).includes('manual-login-state')).toBe(false)
+    await env.fill(`MOCK_PROBE_AUTH_FILE=${signedOut}`)
     await detail.getByRole('button', { name: '保存', exact: true }).click()
     await manual.getByText('上次检查未通过', { exact: true }).waitFor()
     expect(await manual.getByText('连接检查通过', { exact: true }).count()).toBe(0)
+    expect(savedAgent('manual-agent').env).toEqual({
+      HOME: host.workspaceCwd,
+      MOCK_PROBE_AUTH_FILE: signedOut,
+      MOCK_PROBE_LOG_FILE: join(host.workspaceCwd, 'manual-probe.jsonl'),
+    })
     expect(checkedAgents()).toEqual(['my-fast', 'antigravity-acp', 'manual-agent', 'manual-agent', 'manual-agent'])
-    await backToPluginList(detail, 'zh')
+    await leavePluginDetail(detail, 'zh')
     const currentSettings = await openNativeSettings(page, 'zh')
     await currentSettings.getByRole('button', { name: '通用设置', exact: true }).click()
     await currentSettings.getByRole('button', { name: '中文', exact: true }).click()
@@ -533,7 +575,7 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
       ).data.reason.kind,
     ).toBe('completed')
     detail = await openAcpPluginDetail(page)
-    await detail.getByRole('link', { name: 'Connect an Agent', exact: true }).waitFor()
+    await checkPluginGuide(detail, 'en')
     expect(
       await detail
         .getByText('Install the Agent CLI on the computer running DSH and sign in if required.', { exact: true })
@@ -559,7 +601,7 @@ it('adds catalog presets, preserves edited defaults, and runs a generic Agent th
     await page.getByRole('menuitem', { name: 'Delete', exact: true }).press('Enter')
     await profile.getByRole('button', { name: 'Confirm deletion', exact: true }).click()
     await page.getByRole('alert').filter({ hasText: 'Deleted' }).waitFor()
-    await backToPluginList(detail)
+    await leavePluginDetail(detail)
     await page.getByRole('alert').filter({ hasText: 'Deleted' }).waitFor()
     expect(errors).toEqual([])
   } finally {

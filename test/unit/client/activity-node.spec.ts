@@ -14,6 +14,7 @@ import { createAcpActivityDefinition } from '../../../src/client/ui/activity-def
 import { AcpActivityJournalStore, activityJournalFeedback } from '../../../src/client/data/activity-journal.ts'
 import { AcpActivityJournalHub } from '../../../src/client/data/activity-journal.ts'
 import { acpReplayPayloadOf } from '../../../src/client/data/acp-replay-payload.ts'
+import { acpReplayPayloadOf as hostReplayPayloadOf } from '../../../src/domain/session/acp-replay-payload.ts'
 import type { ConversationLocation } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { ReactElement } from 'react'
 import { en, zh } from '../../../src/client/ui/locales.ts'
@@ -72,6 +73,88 @@ const journalRow = (revisionSeq: number) => ({
   kind: 'tool' as const,
   status: 'completed' as const,
   presentation: `A${String(revisionSeq)}`,
+})
+
+describe('MCP approval diagnostics', () => {
+  const message = 'user rejected MCP tool call'
+  const code = "const s = await tools.skill({name:'dsh-doc'}); inspect(s);"
+  const rawInput = { server: 'dshteam_0867544f17003968', tool: 'run_code', arguments: { code } }
+  const envelope = { result: null, error: { message } }
+  const text = (value: string) => ({ type: 'content', content: { type: 'text', text: value } })
+  function render(detail: object, status: AcpActivityView['status'] = 'failed', locale: 'en' | 'zh' = 'en') {
+    const rawDetail = JSON.stringify({ toolName: 'run_code', rawInput, rawOutput: envelope, ...detail })
+    const row = { ...journalRow(1), status, rawDetail }
+    const t = activityTranslate(locale)
+    const result = ActivityRow({
+      row,
+      t,
+      openFile: vi.fn(),
+      renderTool: (current) => JSON.stringify(nativeActivityToolBlock(current, undefined, undefined, t)),
+      useDisclosure: () => ({ expanded: false, toggle() {}, setExpanded() {} }),
+    }) as ReactElement<{ children: [string, ReactElement<{ children: string }> | undefined] }>
+    expect(row.rawDetail).toBe(rawDetail)
+    const [native, notice] = result.props.children
+    return { native, hint: notice?.props.children }
+  }
+
+  // codex-acp 2.14.1 returns the same failed tool update for selecting its
+  // reject_once option ("cancel") and answering with outcome "cancelled".
+  it.each([
+    ['en', 'declined', 'interrupted', en.auditCategoryPermission],
+    ['zh', '拒绝', '中断', zh.auditCategoryPermission],
+  ] as const)(
+    'explains both meanings of a cancelled approval in %s without changing the copied result',
+    (locale, declined, interrupted, permission) => {
+      const rawOutput = { result: null, error: { message: 'user cancelled MCP tool call' } }
+      const { native, hint } = render({ toolName: undefined, toolKind: 'execute', rawOutput }, 'failed', locale)
+      expect(JSON.parse(native)).toMatchObject({
+        isError: true,
+        content: [{ type: 'text', text: JSON.stringify(rawOutput) }],
+      })
+      expect(hint).toContain(declined)
+      expect(hint).toContain(interrupted)
+      expect(hint).toContain(permission)
+    },
+  )
+
+  it.each([
+    {},
+    { rawOutput: `error: ${message}` },
+    { rawInput: { code }, rawOutput: null, content: [text(`error: ${message}`)] },
+    { toolName: 'cua_run_code', rawInput: { code, description: 'Inspect the tool', timeoutMs: 2500 } },
+    { toolName: 'read', rawInput: { ...rawInput, tool: 'read', arguments: { file_path: 'a.txt' } } },
+  ])('explains failed approval without changing the native output (%j)', (detail) => {
+    const { native, hint } = render(detail)
+    expect(native).toContain(message)
+    expect(native).not.toContain('MCP approval failed')
+    expect(hint).toContain('reply may not have arrived')
+    expect(hint).not.toContain('dshteam_')
+  })
+
+  it.each(['completed', 'running', 'cancelled'] as const)('ignores a %s activity', (status) => {
+    expect(render({}, status).hint).toBeUndefined()
+  })
+
+  it.each([
+    { rawInput: { ...rawInput, server: 'foreign' } },
+    { rawInput: { ...rawInput, toolName: 'mcp__foreign__run_code', params: { code } } },
+    { rawInput: { code, ServerName: 'foreign', ToolName: 'run_code', Arguments: { code } } },
+    { rawInput: { code, command: 'print-diagnostic' }, rawOutput: `error: ${message}` },
+    { toolName: 'bash', rawInput: { command: code }, rawOutput: `error: ${message}` },
+    { rawOutput: { result: { content: [text(message)] }, error: null } },
+    { rawOutput: { ...envelope, result: { content: [] } } },
+    { rawOutput: { ...envelope, error: { message, code: 42 } } },
+    {
+      rawOutput: 'Error: code run failed (exception): ToolCallError: skill "dsh-doc" is unknown or no longer available',
+    },
+    { rawOutput: 'Error: code run failed (exception): ToolCallError: test guard denied skill' },
+    { rawOutput: `error: ${message}\nmore output` },
+    { content: [text('Different failure')] },
+    { content: [text(message), text('more output')] },
+    { hostProgramCalls: { rootCallId: 'run', calls: [] } },
+  ])('does not infer approval from an unrelated or ambiguous tool result (%j)', (detail) => {
+    expect(render(detail).hint).toBeUndefined()
+  })
 })
 
 describe('ACP activity conversation node', () => {
@@ -382,41 +465,29 @@ describe('ACP activity conversation node', () => {
     expect(definition.match({ type: 'assistant/message', seq: 11, time: 11, data: {} } as never)).toBeNull()
   })
 
-  it.each([
-    ['compact outer data', { replayState: payload }],
-    ['message envelope', { message: { replayState: { response: payload } } }],
-    ['outer data with an empty message', { message: {}, replayState: { response: payload } }],
-  ] as const)('keeps the rendered identity for %s replay', (_name, data) => {
-    const event = { type: 'assistant/message', seq: 12, data }
-    expect(acpReplayPayloadOf(event)).toEqual(payload)
-    expect(createAcpActivityDefinition(() => false).match(event as never)).toEqual({
-      id: 'answer:["dsh-1","codex",1,1,"acp-1",3]',
-      role: 'start',
-    })
+  it('reads the same DSH replay envelope from events and derived messages without exposing Host-only fields', () => {
+    const response = { ...payload, directTextDigest: '1234567890abcdef' }
+    const message = { source: { replayState: { response } } }
+    for (const data of [{ message }, message]) {
+      const event = { type: 'assistant/message', data }
+      expect(hostReplayPayloadOf(event)).toEqual(response)
+      expect(acpReplayPayloadOf(event)).toEqual(payload)
+    }
   })
 
-  it('keeps replay shape precedence and accepts direct replay-state payloads', () => {
-    const lowerPriority = { ...payload, profileId: 'fallback' }
-    expect(
-      acpReplayPayloadOf({
-        type: 'assistant/message',
-        data: { replayState: lowerPriority, message: { replayState: payload } },
-      }),
-    ).toEqual(payload)
-    expect(
-      acpReplayPayloadOf({
-        type: 'assistant/message',
-        data: { message: { source: { replayState: payload }, replayState: lowerPriority }, replayState: lowerPriority },
-      }),
-    ).toEqual(payload)
-    expect(
-      acpReplayPayloadOf({
-        type: 'assistant/message',
-        data: {
-          message: { source: { replayState: { response: { ...payload, kind: 'invalid' } } }, replayState: payload },
-        },
-      }),
-    ).toBeUndefined()
+  it('does not attach activities from markers outside the replay envelope', () => {
+    const definition = createAcpActivityDefinition(() => false)
+    for (const data of [
+      { replayState: payload },
+      { message: { replayState: { response: payload } } },
+      { message: {}, replayState: { response: payload } },
+      { message: { source: { replayState: payload } } },
+    ]) {
+      const event = { type: 'assistant/message', data }
+      expect(hostReplayPayloadOf(event)).toBeUndefined()
+      expect(acpReplayPayloadOf(event)).toBeUndefined()
+      expect(definition.match(event as never)).toBeNull()
+    }
   })
 
   it.each([108, null, {}, ['wrong']])(

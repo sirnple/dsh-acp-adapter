@@ -9,6 +9,7 @@
 // 规范出处：reference/deepseek-harness packages/client/tsdown.client.ts（preset）、
 // packages/client/web/src/platform.ts（baseline）、scripts/verify-client-packages.ts（门禁）。
 import { execFileSync } from 'node:child_process'
+import { registerHooks } from 'node:module'
 import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
 import { existsSync, globSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -17,7 +18,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { coversClientRequest, PLATFORM_EXTERNALS, PLATFORM_PACKAGES } from './dsh-platform-snapshot.ts'
 import { assertTarballEntries } from './install-gate.ts'
-import { findMissingRelativeRuntimeImports } from './verify-runtime-closure.ts'
+import { findMissingRuntimeImports } from './verify-runtime-closure.ts'
 import { DSH_COMPAT_RANGE, DSH_SOURCE_VERSION } from './dsh-target.ts'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -43,17 +44,15 @@ const BASELINE_MODULES = PLATFORM_EXTERNALS
  */
 const BASELINE_PACKAGES = PLATFORM_PACKAGES
 
-/**
- * 可选 cordis 服务读取登记：上游同位插件（ui-model-selection service.ts:88）以
- * ctx.get + undefined 守卫可选读取 conversation（缺席仅降级 composer 阻断，不影响激活），
- * 包级依赖边经 dsh.client.inject 的 @deepseek-ai/dsh-client-ui-conversation 声明。
- * `remote.dshAcp` 是本插件 `$mount` 自挂载的 Remote namespace 服务键（gateway 把它
- * 注册在 client root 的子 fiber 上）。消费 UI 必须在 mount 后通过子 fiber 显式
- * inject；顶层 Loader inject 会提前等待，未声明的直接 property read 则会被 Cordis 拒绝。
- */
-// The ACP composer keeps the original permission picker when its Loader owner
-// or the native /permission command carrier cannot be resolved.
-const OPTIONAL_SERVICE_READS = new Set(['conversation', 'loader'])
+// Conversation drafts, plugin navigation and the preset roster are advisory.
+// The adapter mounts remote:dshAcp itself. Only its UI fiber may inject that
+// key after $mount. A top-level dependency would wait for its own service.
+const OPTIONAL_SERVICE_READS = new Set([
+  'conversation',
+  'pluginNavigation',
+  'remote:agentPresets',
+  'settingsNavigation',
+])
 
 const failures: string[] = []
 const fail = (msg: string) => failures.push(msg)
@@ -130,8 +129,8 @@ for (const [name, peerRange] of Object.entries(pkg.peerDependencies ?? {})) {
   if (pkg.peerDependenciesMeta?.[name]?.optional !== true) {
     fail(`package.json: peerDependenciesMeta.${name}.optional must be true; host modules must not be auto-installed`)
   }
-  if (name.startsWith('@deepseek-ai/dsh-') && peerRange !== DSH_COMPAT_RANGE) {
-    fail(`package.json: peerDependencies.${name} is ${peerRange}; expected ${DSH_COMPAT_RANGE}`)
+  if (name.startsWith('@deepseek-ai/dsh-') && peerRange !== DSH_SOURCE_VERSION) {
+    fail(`package.json: peerDependencies.${name} is ${peerRange}; expected ${DSH_SOURCE_VERSION}`)
   }
   if (pkg.devDependencies?.[name] !== peerRange) {
     fail(`package.json: devDependencies.${name} must match its exact peer version`)
@@ -210,6 +209,24 @@ const REQUIRED_ARTIFACTS = [
 ]
 for (const rel of REQUIRED_ARTIFACTS) {
   if (!existsSync(join(root, rel))) fail(`产物缺失: ${rel}（先跑 pnpm build）`)
+}
+
+// A hoisted profile dependency can mask DSH's Schemastery with a version
+// predating .volatile(). Exercise the emitted config without either library
+// available from the profile, even when the build machine has both installed.
+const isolation = registerHooks({
+  resolve(specifier, context, next) {
+    if (/^@deepseek-ai\/(schemastery|cosmokit)(\/|$)/.test(specifier))
+      throw new Error(`Host settings must not resolve ${specifier} from the profile`)
+    return next(specifier, context)
+  },
+})
+try {
+  const { Config } = await import(new URL('../lib/host/composition/config.js', import.meta.url).href)
+  if (Config({ expandAgentSettings: true }).expandAgentSettings.get() !== true)
+    fail('The built host configuration lost volatile settings')
+} finally {
+  isolation.deregister()
 }
 
 // ---------------------------------------------------------------------------
@@ -332,10 +349,13 @@ if (injectMatch === null) {
 }
 const moduleInject = new Set(injectMatch === null ? [] : [...injectMatch[1].matchAll(/'([^']+)'/g)].map((m) => m[1]))
 const serviceReads = new Set<string>()
-for (const file of ['src/client/index.ts']) {
-  for (const match of read(file).matchAll(/\b(?:ctx|scope)\.get\(\s*'([^']+)'\s*\)/g)) {
+for (const file of globSync('src/client/**/*.{ts,tsx}', { cwd: root })) {
+  for (const match of read(file).matchAll(/\b(?:ctx|scope)\.get\(\s*'([^']+)'\s*[,)]/g)) {
     serviceReads.add(match[1])
   }
+}
+for (const service of OPTIONAL_SERVICE_READS) {
+  if (!serviceReads.has(service)) fail(`src/client: 可选服务 ${service} 已无读取方，请移出 OPTIONAL_SERVICE_READS`)
 }
 for (const service of [...serviceReads].sort()) {
   if (!moduleInject.has(service) && !OPTIONAL_SERVICE_READS.has(service)) {
@@ -426,19 +446,21 @@ if (packOutput !== null) {
     // tarball file set before declaring the package installable.
     // JSON data files (assets/registry snapshots) participate as import
     // targets even though they are never scanned for their own imports.
-    const runtimeFiles = [...actual].filter(
-      (file) => file.endsWith('.js') || file.endsWith('.mjs') || file.endsWith('.json'),
-    )
-    const missingRuntimeImports = findMissingRelativeRuntimeImports(runtimeFiles, (file) =>
-      readFileSync(join(root, file), 'utf8'),
+    const runtimeFiles = [...actual].filter((file) => /\.(?:[cm]?js|json)$/.test(file))
+    // These libraries must be inlined even if a declaration uses their types.
+    const packages = new Set([...Object.keys(pkg.dependencies), ...Object.keys(pkg.peerDependencies)])
+    packages.delete('@deepseek-ai/schemastery')
+    packages.delete('@deepseek-ai/cosmokit')
+    const missingRuntimeImports = findMissingRuntimeImports(
+      runtimeFiles,
+      (file) => readFileSync(join(root, file), 'utf8'),
+      packages,
     )
     for (const missing of missingRuntimeImports) {
       fail(`tarball runtime closure missing ${missing.file} → ${missing.specifier} (${missing.resolved})`)
     }
     if (missingRuntimeImports.length === 0)
-      console.log(
-        `[verify-bundle] runtime relative-import closure: ${String(runtimeFiles.length)} JavaScript artifacts checked`,
-      )
+      console.log(`[verify-bundle] runtime import closure: ${String(runtimeFiles.length)} package files checked`)
   }
 }
 

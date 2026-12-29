@@ -46,7 +46,7 @@ import {
 import { codexConflictsWithTool, exactCodexMcpArguments } from '../../agents/codex.ts'
 import { plainToolRecord } from '../../agents/mcp-tool.ts'
 import { SessionLogOffset, type Session, type SessionEvent } from '@deepseek-ai/dsh-session'
-import { appendPluginRecord } from '@deepseek-ai/dsh-session-store'
+import { appendPluginRecord, pluginRecordOf } from '@deepseek-ai/dsh-session-store'
 import { toolFilesRecord } from '../../contract/tool-files.ts'
 import { confirmedToolFiles } from './tool-files.ts'
 import { FileDiffReceipts, hostFileDiff } from './file-diff-receipts.ts'
@@ -54,6 +54,7 @@ import { hostProgramCalls, isProgramTool, ProgramCallReceipts } from './program-
 import { toolContent } from './tool-content.ts'
 import { generatedContextBlock } from '../../runtime/text-block-boundary.ts'
 import { ToolExecutionScheduler } from './tool-execution-scheduler.ts'
+import { withFileObservations } from './file-observations.ts'
 import { waitWithin } from '../../runtime/process/timeout.ts'
 import type {} from '../composition/live-diagnostics.ts'
 import type {
@@ -427,9 +428,11 @@ export async function createDshToolBridge(
     ...(readNativeFileTools && {
       isRoutedToAgent: (definition: ToolDefinition) => {
         const name = nativeFileToolNames.find((candidate) => candidate === definition.name)
-        return (
-          name !== undefined && readNativeFileTools()?.includes(name) === true && bridge.readRoutes([name]).has(name)
-        )
+        if (name === undefined) return false
+        const selected = readNativeFileTools()
+        if (!selected?.includes(name)) return false
+        // A reader's route depends on which writers are actually delegated.
+        return bridge.readRoutes(selected).routed.has(name)
       },
     }),
     ...(readAdmission === undefined ? {} : { readAdmission }),
@@ -622,7 +625,7 @@ export async function createDshToolBridge(
   // The connection owns caller identity. Keep native tool names intact so
   // upstream prompts, descriptions and plugin instructions share one contract.
   const scopedInstructions =
-    bridgeInstructions(definitions) +
+    bridgeInstructions(definitions, bridge.preferred.has('read')) +
     (bridge.routed.size === 0
       ? ''
       : ` For this workspace, the user selected Agent-native file operations for ${[...bridge.routed].sort().join(', ')}. Use an available native equivalent under its existing permissions. Respect explicit approval requirements and report unavailable operations.`)
@@ -1020,20 +1023,22 @@ export async function createDshToolBridge(
               definition.name === 'subagent' && callAdmission
                 ? reviewIntents?.spawnResult(agent.session, callAdmission.turn, agent.session.seq, args.prompt)
                 : undefined
-            batch = await agents.withInitiator(agent, () =>
-              tools.execute({
-                calls: [
-                  {
-                    type: 'tool-call',
-                    id: hostCallId as never,
-                    name: definition.name,
-                    arguments: JSON.stringify(args),
-                  },
-                ],
-                agent,
-                ...(callAdmission === undefined ? {} : { toolStep: callAdmission.toolStep }),
-                signal: bodySignal,
-              }),
+            batch = await withFileObservations(ctx, agent.session, hostCallId, definition.name, args, () =>
+              agents.withInitiator(agent, () =>
+                tools.execute({
+                  calls: [
+                    {
+                      type: 'tool-call',
+                      id: hostCallId as never,
+                      name: definition.name,
+                      arguments: JSON.stringify(args),
+                    },
+                  ],
+                  agent,
+                  ...(callAdmission === undefined ? {} : { toolStep: callAdmission.toolStep }),
+                  signal: bodySignal,
+                }),
+              ),
             )
             if (batch.results.length !== 1 || batch.results[0]?.callId !== hostCallId) {
               throw new ToolBatchExecutionError(new Error('ACP_HOST_TOOL_RESULT_MISMATCH'), batch)
@@ -1345,8 +1350,8 @@ export async function createDshToolBridge(
     needsRefresh: () => {
       if (directory.needsRefresh()) return true
       if (readNativeFileTools === undefined) return false
-      const current = bridge.readRoutes()
-      return current.size !== bridge.routed.size || [...bridge.routed].some((name) => !current.has(name))
+      const current = bridge.readRoutes().preferred
+      return current.size !== bridge.preferred.size || [...bridge.preferred].some((name) => !current.has(name))
     },
     instructions: `Current DSH tools connection: MCP server ${serverName}. ${toolDiscoveryInstructions(wireProfile, serverName)} ${scopedInstructions} Keep this address and caller identity within this session.${hasTeams ? ' Agent names resolve within the caller’s subagent tree.' : ''} To yield, give a brief progress update and end your response to receive pending DSH messages.`,
     servers,
@@ -1502,8 +1507,14 @@ export async function createDshToolBridge(
         deferred?.tool !== undefined &&
         identity.source === 'codebuddy-deferred-input' &&
         identity.tool === deferred.tool
-      const wrapperCall = deferred !== undefined
+      const agyDeferred = identity.source === 'antigravity-deferred-input'
+      const wrapperCall = deferred !== undefined || agyDeferred
       const definition = identity.tool === undefined ? undefined : definitions.get(identity.tool)
+      if (agyDeferred && !definition) {
+        // Do not label a malformed or foreign dispatch as a local shell command.
+        presented.delete(call.toolCallId)
+        return call
+      }
       if (wireProfile === 'codex') {
         // Nonempty ACP content may contain new diagnostics independent of the
         // prior rawOutput. Never hide it behind a remembered control receipt.
@@ -1575,11 +1586,19 @@ export async function createDshToolBridge(
       }
 
       const { rawInput, rawOutput, content, title } = normalizeAntigravityPresentation(
-        call.rawInput,
+        identity.args ?? call.rawInput,
         call.rawOutput,
         call.content,
         name,
       )
+      const isAgyExec = name === 'bash' || name === 'pwsh' || name.startsWith('terminal_')
+      const isAgyRead = name === 'read' || name === 'read_image'
+      const isAgyEdit =
+        name === 'edit' || name === 'write' || name === 'str_replace_editor' || (agyDeferred && name === 'apply_patch')
+      const isAgySearch = name === 'glob' || name === 'grep'
+      const isAgyFetch = name === 'web_fetch' || name === 'web_search'
+      const resetAgyExecKind =
+        agyDeferred && call.kind === 'execute' && !isAgyExec && !isAgyRead && !isAgyEdit && !isAgySearch && !isAgyFetch
 
       // Same tool title as the native host. Transport capability names stay out of the conversation row.
       return presentTeam({
@@ -1589,11 +1608,12 @@ export async function createDshToolBridge(
         ...(content !== undefined ? { content } : {}),
         title: typeof title === 'string' && title.trim() ? title : name,
         name,
-        ...(name === 'bash' || name === 'pwsh' || name.startsWith('terminal_') ? { kind: 'execute' as const } : {}),
-        ...(name === 'read' || name === 'read_image' ? { kind: 'read' as const } : {}),
-        ...(name === 'edit' || name === 'write' || name === 'str_replace_editor' ? { kind: 'edit' as const } : {}),
-        ...(name === 'glob' || name === 'grep' ? { kind: 'search' as const } : {}),
-        ...(name === 'web_fetch' || name === 'web_search' ? { kind: 'fetch' as const } : {}),
+        ...(isAgyExec ? { kind: 'execute' as const } : {}),
+        ...(isAgyRead ? { kind: 'read' as const } : {}),
+        ...(isAgyEdit ? { kind: 'edit' as const } : {}),
+        ...(isAgySearch ? { kind: 'search' as const } : {}),
+        ...(isAgyFetch ? { kind: 'fetch' as const } : {}),
+        ...(resetAgyExecKind ? { kind: 'other' as const } : {}),
       })
     },
     toolControlOutcome(toolCallId) {
@@ -1633,12 +1653,14 @@ export async function createDshToolBridge(
       // A permission envelope may carry additional approval context. Only unwrap
       // the exact wire shape that established this tool's identity, never a
       // presentation reconstructed from earlier streaming updates.
+      const agy = wireProfile === 'antigravity' ? antigravityToolIdentity(call, serverName) : undefined
+      if (agy?.source === 'antigravity-deferred-input' && agy.tool !== 'apply_patch') return { ambiguous: true }
       const wrapped =
         wireProfile === 'codebuddy'
           ? exactCodeBuddyDeferredArguments(call, serverName, 'apply_patch')
           : wireProfile === 'codex'
             ? exactCodexMcpArguments(call, serverName, 'apply_patch')
-            : undefined
+            : agy?.args
       const result = inspectDshPatch(ctx, agent, definitions.get('apply_patch'), wrapped ?? call.rawInput)
       if (result && 'ambiguous' in result) return result
       if (result && 'error' in result)
@@ -1744,7 +1766,14 @@ export async function createDshToolBridge(
   if (projectGrants.size > 0)
     listeners.push(
       ctx.on('session/event', (session, event) => {
-        if (session === agent.session && event.type === 'workspace-root/change') refreshDirectory()
+        // Revocation need not change the selected host. Switch and parameter
+        // policies do not emit tools/change when the allowed list changes.
+        if (session !== agent.session) return
+        if (
+          event.type === 'workspace-root/change' ||
+          pluginRecordOf(event)?.type === 'plugin:exec-host-policy/allowed-hosts'
+        )
+          refreshDirectory()
       }),
     )
   if (readNativeFileTools !== undefined || projectGrants.size > 0)

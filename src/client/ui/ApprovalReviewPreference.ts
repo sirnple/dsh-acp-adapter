@@ -1,4 +1,5 @@
-import { createElement as h, useState, type ReactNode } from 'react'
+import { createElement as h, useMemo, useState, type ReactNode } from 'react'
+import { TextSearchIndex } from '@deepseek-ai/dsh-util-text-search'
 import {
   IconChevronDownOutlineMedium,
   IconLayersOutlineMedium,
@@ -79,7 +80,14 @@ export function ApprovalReviewPreference({
   const [query, setQuery] = useState('')
   const [saving, setSaving] = useState(false)
   const [failed, setFailed] = useState(false)
-  const { saved, choices, current } = reviewOptions(snapshot)
+  const { saved, choices, current } = useMemo(() => reviewOptions(snapshot), [snapshot])
+  const index = useMemo(
+    () =>
+      new TextSearchIndex(choices, ({ label, selection }) => ({
+        fuzzy: [label, selection.profileId, selection.model],
+      })),
+    [choices],
+  )
   const single = choices.length === 1 && !saved ? choices[0] : undefined
   const selection = current ?? single
   const selectedId = current?.selection.profileId ?? (!settings.aiApproval ? single?.selection.profileId : undefined)
@@ -98,9 +106,7 @@ export function ApprovalReviewPreference({
       : undefined
   const visible =
     search && query.trim()
-      ? choices.filter(({ label, selection }) =>
-          `${label} ${selection.profileId} ${selection.model}`.toLowerCase().includes(query.trim().toLowerCase()),
-        )
+      ? index.search(query)
       : search && current
         ? [current, ...choices.filter((item) => item !== current)]
         : choices
@@ -125,6 +131,8 @@ export function ApprovalReviewPreference({
     (row) =>
       row.reviewModels !== undefined || row.devinReviewModels !== undefined || row.openCodeReviewModels !== undefined,
   )
+  const missing = settings.aiApproval && saved && !current && health.status === 'ready'
+  const openModels = !readOnly && !health.localReviewUnavailable && (unavailable || missing) && panel.openModelSettings
   let unavailableHint: string | undefined
   if (health.localReviewUnavailable) unavailableHint = t('aiApprovalUnavailable')
   else if (unavailable && (!saved || !settings.aiApproval)) {
@@ -222,9 +230,9 @@ export function ApprovalReviewPreference({
           ),
         }),
       ),
-    settings.aiApproval && saved && !current && health.status === 'ready'
-      ? h('p', { className: css.notice }, t('reviewModelMissing'))
-      : null,
+    missing ? h('p', { className: css.notice }, t('reviewModelMissing')) : null,
+    openModels &&
+      h('button', { type: 'button', className: css.modelSettingsLink, onClick: openModels }, t('openModelSettings')),
     settings.aiApproval &&
       current &&
       (saved?.includeClaude ||

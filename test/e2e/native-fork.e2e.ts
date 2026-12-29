@@ -2,6 +2,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
+import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { connectFreshWorkspace, writeComposerDraft } from '#host-support'
 import { OPTIONAL_TOOL_PLAN } from '../mock-agent/optional-tools-turn.ts'
 import type { WorktreePlan } from './fixtures/worktree/agent.ts'
@@ -19,10 +20,13 @@ interface LifecycleRecord {
   text?: string
 }
 
-it('forks from the native ACP footer without parentSession and restores its independent private history after hot reload', async () => {
+it.each([false, true])('restores ACP footer forks after hot reload (Team default %s)', assertFooterFork, 120_000)
+
+async function assertFooterFork(enabled: boolean) {
   const remoteAuthority = process.env.DSH_E2E_ELECTRON ? undefined : 'acp-lan.test'
   const host = await launchOptionalToolWorld([], {
     remoteAuthority,
+    extraPatches: [`- id: agent-team\n  config:\n    defaultEnabled: ${enabled}\n`],
     profile: 'ordinary-fork-fixture',
     script: join(root, 'test/e2e/fixtures/worktree/agent.ts'),
     env: { WORKTREE_FIXTURE_FORK: '1' },
@@ -31,9 +35,10 @@ it('forks from the native ACP footer without parentSession and restores its inde
   const releaseNativeTitle = Promise.withResolvers<void>()
   let restoreNativeSpies: (() => void) | undefined
   const errors: string[] = []
-  const evidence =
+  const evidenceRoot =
     process.env.DSH_E2E_EVIDENCE_DIR ??
     join(root, '.local/native-fork-alpha2', process.env.DSH_E2E_ELECTRON ? 'electron' : 'web')
+  const evidence = enabled ? join(evidenceRoot, 'team-default') : evidenceRoot
   mkdirSync(evidence, { recursive: true })
   const lifecycle = (): LifecycleRecord[] => {
     const file = join(host.workspaceCwd, 'worktree-agent-events.jsonl')
@@ -44,6 +49,7 @@ it('forks from the native ACP footer without parentSession and restores its inde
   try {
     browser = await launchBrowser({
       headless: true,
+      channel: process.env.DSH_E2E_BROWSER_CHANNEL,
       ...lanBrowserOptions(remoteAuthority),
     })
     const page = await newEnglishPage(browser)
@@ -134,6 +140,7 @@ it('forks from the native ACP footer without parentSession and restores its inde
     restoreNativeSpies()
     restoreNativeSpies = undefined
     const child = required(host.ctx.agents.get(childId as never))
+    expect(host.ctx.agentTeams.isEnabled(child)).toBe(enabled)
     expect(child.session.header.parentSession).toBeUndefined()
     expect(child.session.header.origin).toBeUndefined()
     expect(child.session.header.isSeeded).toBe(true)
@@ -191,6 +198,7 @@ it('forks from the native ACP footer without parentSession and restores its inde
     expect(lifecycle().filter((event) => event.kind === 'session/fork' && event.sessionId === childAcpId)).toHaveLength(
       1,
     )
+    expect(host.ctx.agentTeams.isEnabled(child)).toBe(enabled)
     expect(child.session.header.parentSession).toBeUndefined()
     // Fault injection is scoped to this isolated tab's ACP journal. A child
     // already opened must remain successful when only local cleanup fails.
@@ -253,7 +261,11 @@ it('forks from the native ACP footer without parentSession and restores its inde
     expect(errors).toEqual([])
     writeFileSync(
       join(evidence, 'result.json'),
-      JSON.stringify({ keyless: true, parentId, childId, sourceCut, lifecycle: lifecycle() }, null, 2),
+      JSON.stringify(
+        { keyless: true, teamDefault: enabled, parentId, childId, sourceCut, lifecycle: lifecycle() },
+        null,
+        2,
+      ),
     )
   } finally {
     releaseNativeTitle.resolve()
@@ -261,7 +273,89 @@ it('forks from the native ACP footer without parentSession and restores its inde
     await browser?.close()
     await host.close()
   }
-}, 120_000)
+}
+
+it.each(['before reply', 'mid-reply'])(
+  'keeps a stopped turn on its source after steering (%s)',
+  async (when) => {
+    const partial = when === 'mid-reply'
+    const direction = 'New direction'
+    const host = await launchOptionalToolWorld([], {
+      profile: 'stopped-fork-fixture',
+      script: join(root, 'test/e2e/fixtures/worktree/agent.ts'),
+      env: { WORKTREE_FIXTURE_FORK: '1', ...(partial && { WORKTREE_FIXTURE_PARTIAL_PROMPT: direction }) },
+    })
+    let browser: TestBrowser | undefined
+    try {
+      browser = await launchBrowser({ headless: true, channel: process.env.DSH_E2E_BROWSER_CHANNEL })
+      const page = await newEnglishPage(browser)
+      await page.goto(host.authenticatedUrl)
+      await connectFreshWorkspace(page, host.workspaceCwd)
+      // Stop before the next prompt or after its first chunk. Neither prefix
+      // can be resumed from the last complete ACP reply.
+      const steering = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: direction }] })
+      const off = host.ctx.on('agent/turn-stopping', ({ agent }) => {
+        off()
+        agent.send(steering, 'next-step', false)
+      })
+      if (partial)
+        host.ctx.on('agent/assistant-stream', ({ agent, frame }) => {
+          if (frame.type === 'chunk' && frame.chunk.type === 'text-delta' && frame.chunk.text.includes('Partial reply'))
+            agent.cancel({ kind: 'user' })
+        })
+      else
+        host.ctx.on('session/event', (session, event) => {
+          if (event.type === 'user/message' && event.data.id === steering.id)
+            host.ctx.agents.get(session.id)?.cancel({ kind: 'user' })
+        })
+      await writeComposerDraft(page, page.locator('[data-composer-input]').first(), 'Original request')
+      const settled = host.whenTurnSettled(30_000)
+      void settled.catch(() => {})
+      await page.getByRole('button', { name: 'Send message', exact: true }).click()
+      const source = required(host.ctx.agents.get(await settled))
+      const events = source.session.snapshotEvents()
+      const replies = events.filter((event) => event.type === 'assistant/message')
+      expect(replies).toHaveLength(partial ? 2 : 1)
+      if (partial) expect(replies[1]?.data.interrupted).toBe(true)
+      const reply = required(replies[0])
+      expect(
+        events.find((event) => event.type === 'user/message' && event.data.id === steering.id)?.seq,
+      ).toBeGreaterThan(reply.seq)
+      expect(events.findLast((event) => event.type === 'turn/end')?.data.reason).toMatchObject({ kind: 'aborted' })
+      const fork = vi.spyOn(host.ctx.sessionController, 'fork')
+      try {
+        const tail = page.locator('[data-turn-tail="1"]')
+        const branch = tail.getByRole('button', { name: 'Branch into a new conversation', exact: true })
+        await branch.waitFor()
+        expect(await branch.isEnabled()).toBe(true)
+        expect(await tail.getByRole('button', { name: 'Copy', exact: true }).count()).toBe(1)
+        await page.setViewportSize({ width: 390, height: 844 })
+        await branch.press('Enter')
+        const warning = page.getByText(/try after the next reply/)
+        await warning.waitFor()
+        const notice = await warning.innerText()
+        expect(notice).toContain('Original request')
+        expect(notice).not.toContain(source.id)
+        expect(fork).not.toHaveBeenCalled()
+        expect(await warning.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true)
+        if (process.env.DSH_E2E_EVIDENCE_DIR) {
+          // Disabling animations would fast-forward the native toast's fade.
+          const toast = page.getByRole('alert').filter({ has: warning })
+          await expect.poll(() => toast.evaluate((node) => getComputedStyle(node).opacity)).toBe('1')
+          const name = partial ? 'partial-fork-390.png' : 'stopped-fork-390.png'
+          await page.screenshot({ path: join(process.env.DSH_E2E_EVIDENCE_DIR, name) })
+        }
+        await page.locator(`[data-conversation-session="${source.id}"] [data-composer-input]`).waitFor()
+      } finally {
+        fork.mockRestore()
+      }
+    } finally {
+      await browser?.close()
+      await host.close()
+    }
+  },
+  120_000,
+)
 
 it('keeps the original conversation open when its live Agent does not advertise session/fork', async () => {
   const host = await launchOptionalToolWorld([], {
@@ -271,7 +365,7 @@ it('keeps the original conversation open when its live Agent does not advertise 
   })
   let browser: TestBrowser | undefined
   try {
-    browser = await launchBrowser({ headless: true })
+    browser = await launchBrowser({ headless: true, channel: process.env.DSH_E2E_BROWSER_CHANNEL })
     const page = await newEnglishPage(browser)
     await page.goto(host.authenticatedUrl)
     await connectFreshWorkspace(page, host.workspaceCwd)

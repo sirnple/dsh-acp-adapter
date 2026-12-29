@@ -10,7 +10,7 @@ import {
   type AcpExternalPolicyRequest,
 } from '../../contract/permission-policy.ts'
 import { devinChangesPermissionMode } from '../../contract/devin-review.ts'
-import { isAntigravityInteractionCall } from '../../agents/antigravity.ts'
+import { antigravityPathConflict, isAntigravityInteractionCall } from '../../agents/antigravity.ts'
 import { automaticOnceOption, reviewPermissionRisk, type PermissionRiskReviewer } from './permission-review.ts'
 import type {
   AcpNativeQuestionUnavailable,
@@ -23,6 +23,7 @@ import {
   type AcpQuestionText,
 } from '../../contract/permission-question.ts'
 import { permissionCopy, type PermissionCopy } from './permission-copy.ts'
+import { redactActivityValue } from '../observability/redaction.ts'
 import {
   ACP_PERMISSION_AUDIT_KIND,
   createPermissionAskedAudit,
@@ -489,22 +490,84 @@ function filePermissionText(
   }
 }
 
+// Presentation only. The outer request and authority passed to policy, auditing
+// and the Agent stay intact. Do not infer a trusted tool from its title.
+function verifiedOperation(tool: acp.ToolCallUpdate, name: string | undefined, copy: PermissionCopy) {
+  const search = name === 'glob' || name === 'grep'
+  const lookup = name === 'read' || search
+  if (!name || (tool.kind !== 'execute' && !(lookup && tool.kind === 'other') && !(search && tool.kind === 'search')))
+    return
+  const input = recordValue(tool.rawInput)
+  if (!input) return
+  const wrapped = Object.hasOwn(input, 'arguments')
+  if (
+    wrapped &&
+    (input.tool !== name ||
+      typeof input.server !== 'string' ||
+      Object.keys(input).length !== 3 ||
+      tool._meta?.is_mcp_tool_call !== true)
+  )
+    return
+  const args = wrapped ? recordValue(input.arguments) : input
+  if (!args) return
+  // Some peers report a verified lookup as 'other'. Ambiguous target fields
+  // still need their full labels and values on the fallback question.
+  if (lookup && commandKeys.some((key) => Object.hasOwn(args, key))) return
+  const target = name === 'read' ? args.file_path : search ? args.pattern : undefined
+  if (typeof target === 'string' && target.trim()) {
+    const aliases =
+      name === 'read' ? ['path', 'filePath', 'AbsolutePath', 'target_file', 'TargetFile'] : ['query', 'regex']
+    if (aliases.some((key) => Object.hasOwn(args, key) && args[key] !== target)) return
+    if (name === 'read' && tool.locations?.some((location) => location.path !== target)) return
+    const label = name === 'read' ? copy.readTarget : name === 'glob' ? copy.globTarget : copy.grepTarget
+    return { label, value: target, field: name === 'read' ? 'file_path' : 'pattern', args }
+  }
+  if (wrapped && (name === 'bash' || name === 'pwsh') && typeof args.command === 'string' && args.command.trim())
+    return { label: copy.command, value: args.command, field: 'command', args }
+}
+
+// Keep the usual one or two deliverables above the scope choices. Unknown
+// fields must fall back to the full input, even if only one entry has them.
+function deliveryLines(files: unknown, copy: PermissionCopy): string[] | undefined {
+  if (!Array.isArray(files) || !files.length) return
+  const lines: string[] = []
+  for (const item of files) {
+    const file = recordValue(item)
+    if (!file || typeof file.path !== 'string' || !file.path.trim()) return
+    if (Object.keys(file).some((key) => key !== 'path' && key !== 'description')) return
+    if (file.description !== undefined && typeof file.description !== 'string') return
+    const note = file.description === undefined ? '' : ' · ' + JSON.stringify(file.description)
+    lines.push(visibleCommand(`${copy.filePath}: ${JSON.stringify(file.path)}${note}`))
+  }
+  return lines
+}
+
 /** Keep targets and unknown scope visible; verified Team task prose stays in raw-request details. */
 function permissionFacts(
   tool: acp.RequestPermissionRequest['toolCall'],
   copy: PermissionCopy,
-  surface: 'approval' | 'question',
+  surface: 'approval' | 'question' | 'scope',
   profile?: AcpNativeQuestionProfile,
   file?: ReturnType<typeof filePermissionText>,
   verifiedToolName?: string,
 ): string {
   const command = displayedCommand(tool, copy)
+  const operation = !command && surface !== 'approval' ? verifiedOperation(tool, verifiedToolName, copy) : undefined
   const title = file?.title ?? tool.title ?? tool.name
   const lines: string[] = []
-  if (typeof title === 'string' && title.trim() !== '' && title !== command?.value)
+  const query = verifiedToolName === 'session_search' ? recordValue(tool.rawInput)?.query : undefined
+  const showQuery = typeof query === 'string' && query.trim() !== '' && title === verifiedToolName
+  if (operation) {
+    lines.push(`${operation.label}: ${visibleCommand(operation.value)}`)
+    if (title && title !== verifiedToolName) lines.push(visibleCommand(title))
+  } else if (showQuery) lines.push(copy.sessionQuery(visibleCommand(JSON.stringify(query))))
+  else if (typeof title === 'string' && title.trim() !== '' && title !== command?.value)
     lines.push(visibleCommand(surface === 'approval' ? redactSecretText(title) : title))
-  else if (command === undefined) lines.push(copy.actions[tool.kind ?? ''] ?? copy.restrictedOperation)
-  // Only a live, verified DSH tool gets sidebar guidance. A same-named Agent tool may have different access.
+  else if (command === undefined && surface !== 'scope')
+    lines.push(copy.actions[tool.kind ?? ''] ?? copy.restrictedOperation)
+  // Only verified DSH tools get scope hints. A same-named Agent tool may have different access.
+  if (verifiedToolName && Object.hasOwn(copy.sessionScope, verifiedToolName))
+    lines.push(copy.sessionScope[verifiedToolName as keyof typeof copy.sessionScope])
   const terminalScope =
     verifiedToolName && Object.hasOwn(copy.terminalScope, verifiedToolName)
       ? copy.terminalScope[verifiedToolName as keyof typeof copy.terminalScope]
@@ -512,11 +575,17 @@ function permissionFacts(
   if (terminalScope) lines.push(terminalScope)
   // Terminal input can be a keystroke rather than a command. Show it verbatim with its target below.
   const missingInput = verifiedToolName === 'terminal_send' && typeof recordValue(tool.rawInput)?.text !== 'string'
-  if (tool.kind === 'execute' && (!terminalScope || command !== undefined || missingInput)) {
+  const conflictingPaths = profile === 'antigravity' && antigravityPathConflict(tool)
+  if (conflictingPaths) lines.push(copy.conflictingPaths)
+  if (
+    !operation &&
+    tool.kind === 'execute' &&
+    (command !== undefined || (!conflictingPaths && (!terminalScope || missingInput)))
+  ) {
     lines.push(command === undefined ? copy.unknownCommand : `${command.label}: ${visibleCommand(command.value)}`)
   }
 
-  let input = tool.rawInput
+  let input = operation?.args ?? tool.rawInput
   const record = recordValue(input)
   let directory: string | undefined
   if (record !== undefined) {
@@ -525,6 +594,15 @@ function permissionFacts(
         ? (tool as { readonly [dshTeamPresentation]?: DshTeamPermissionPresentation })[dshTeamPresentation]
         : undefined
     const presented = new Set<string>()
+    if (surface === 'scope' && verifiedToolName === 'present') {
+      const files = deliveryLines(record.files, copy)
+      if (files) {
+        lines.push(...files)
+        presented.add('files')
+      }
+    }
+    if (operation) presented.add(operation.field)
+    if (showQuery) presented.add('query')
     if (tool.kind === 'execute' && typeof record.description === 'string') {
       lines.push(visibleCommand(record.description))
       presented.add('description')
@@ -609,6 +687,28 @@ function permissionRequestDetail(tool: acp.RequestPermissionRequest['toolCall'])
     visibleCommand(JSON.stringify({ rawInput: tool.rawInput, locations: tool.locations }, null, 2)),
   )
 }
+
+/** Codex sends the operation on the correlated tool call, not on the scope form.
+ * Build a display-only copy. Never substitute it for the input used by policy. */
+export function elicitationOperation(name: string, call: acp.ToolCallUpdate, copy: PermissionCopy) {
+  const input = recordValue(call.rawInput)
+  if (call._meta?.is_mcp_tool_call !== true || input?.tool !== name || typeof input.server !== 'string') return
+  // The live DSH lease verified the outer route and the heading already names
+  // the tool. Keep nested server/tool arguments and any extra envelope scope.
+  const { server: _server, tool: _tool, ...payload } = input
+  const rawInput = redactActivityValue(
+    Object.keys(payload).length === 1 && Object.hasOwn(payload, 'arguments') ? payload.arguments : payload,
+  )
+  const display = {
+    toolCallId: call.toolCallId,
+    kind: name === 'bash' || name === 'pwsh' ? ('execute' as const) : ('other' as const),
+    rawInput,
+  }
+  const facts = permissionFacts(display, copy, 'scope', undefined, undefined, name)
+  if (!facts) return
+  return { facts, detail: markdownCodeBlock(facts) }
+}
+
 function requestId(): string {
   return `dsh-acp-permission-${randomUUID()}`
 }
@@ -942,8 +1042,7 @@ export function createAcpNativePermissionHandler(
       const reason = parsed.reason && safeText(parsed.reason, 512)
       if (reason) {
         if (outcome === 'deny-once' || outcome === 'cancelled') denialReason = reason
-        else if (outcome === 'not-applicable' || outcome === 'allow-once')
-          humanPolicyReason = (text) => text.policyReason(reason)
+        else if (outcome === 'not-applicable') humanPolicyReason = (text) => text.policyReason(reason)
       }
       if (outcome === 'failed') {
         try {
@@ -966,10 +1065,13 @@ export function createAcpNativePermissionHandler(
         // denial must never offer a later human grant as a fallback.
         if (outcome === 'deny-once')
           return decide({ outcome: 'cancelled', note: 'policy-deny-unrepresentable' }, 'external-policy')
+        // A withheld grant must go to a person regardless of the rule's wording.
+        // Do not show an approval that never took effect or offer it to a reviewer.
+        policyDeferredToHuman = true
       }
     }
 
-    if (reviewer !== undefined && !policyDeferredToHuman && humanPolicyReason === undefined) {
+    if (reviewer !== undefined && !policyDeferredToHuman) {
       const via = `${reviewer.agent}-ai` as const
       const outcome = await reviewPermissionRisk(
         reviewer,
@@ -1051,6 +1153,12 @@ export function createAcpNativePermissionHandler(
     ) {
       try {
         const commandLine = params.toolCall.kind === 'execute' ? commandOf(params.toolCall) : undefined
+        // The native buttons already spell out these exact one-time choices.
+        // Keep any nonstandard option, and leave independent Agent tools untouched.
+        const standardHostChoices =
+          deps.verifiedToolName !== undefined &&
+          binary.allow.name === 'Allow this operation' &&
+          binary.reject?.name === 'Reject this operation'
         const reason = (text: PermissionCopy) =>
           [
             ...(humanPolicyReason === undefined ? [] : [humanPolicyReason(text)]),
@@ -1062,8 +1170,12 @@ export function createAcpNativePermissionHandler(
               filePermissionText(params.toolCall, text, realDevin, 'approval'),
               deps.verifiedToolName,
             ),
-            binaryChoiceLine(text.allowOnce, binary.allow),
-            binary.reject === undefined ? text.rejectCancels : binaryChoiceLine(text.rejectOnce, binary.reject),
+            standardHostChoices ? undefined : binaryChoiceLine(text.allowOnce, binary.allow),
+            standardHostChoices
+              ? undefined
+              : binary.reject === undefined
+                ? text.rejectCancels
+                : binaryChoiceLine(text.rejectOnce, binary.reject),
           ]
             .filter((line) => line !== undefined)
             .join('\n')
@@ -1107,6 +1219,10 @@ export function createAcpNativePermissionHandler(
     if (questions === undefined) return decide({ outcome: 'cancelled', note: 'question-service-unavailable' })
     const questionId = `acp-permission:${id}`
     try {
+      // Only the composer's presentation changes. The fallback question and
+      // the answer map retain the original Agent order.
+      const ongoing = (o: acp.PermissionOption) => o.kind === 'allow_always' || o.kind === 'reject_always'
+      const options = params.options
       const render = (text: PermissionCopy): AcpQuestionText => {
         const file = nativeInteractionQuestion
           ? undefined
@@ -1133,14 +1249,14 @@ export function createAcpNativePermissionHandler(
           ...(nativeInteractionQuestion ? {} : { header: text.permission }),
           ...(detail === undefined ? {} : { detail }),
           options: optionLabels(
-            params.options,
+            options,
             text,
             nativeInteractionQuestion ? 'interaction' : realDevin ? 'devin' : 'permission',
           ).map((label) => ({ label })),
         }
       }
       const question = render(copy)
-      const labels = new Map(question.options!.map(({ label }, index) => [label, params.options[index]!]))
+      const labels = new Map(question.options!.map(({ label }, index) => [label, options[index]!]))
       const alternate = copy === permissionCopy('en') ? 'zh' : 'en'
       const alternateQuestion = render(permissionCopy(alternate))
       const enQuestion = copy === permissionCopy('en') ? question : alternateQuestion
@@ -1162,6 +1278,7 @@ export function createAcpNativePermissionHandler(
             ...question,
             id: questionId,
             ...(approvalCard === undefined ? {} : { acpApprovalCard: approvalCard }),
+            ...(options.some(ongoing) && { acpScopes: options.map((o) => o.kind) }),
             acpTranslation: permissionQuestionTranslation(alternate, question, alternateQuestion),
           },
         ],

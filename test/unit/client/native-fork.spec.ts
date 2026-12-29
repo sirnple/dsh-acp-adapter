@@ -6,6 +6,9 @@ import { Context } from '@deepseek-ai/cordis'
 import { AcpNativeForkCoordinator } from '../../../src/client/coordinator/native-fork.ts'
 import { createNativeForkJournal } from '../../../src/client/coordinator/native-fork-journal.ts'
 import { AcpNativeForkRecovery } from '../../../src/client/ui/AcpNativeForkRecovery.ts'
+import { AcpUiFeedback } from '../../../src/client/data/feedback.ts'
+import { AcpOutcomeToast } from '../../../src/client/ui/AcpOutcomeToast.ts'
+import { en, zh } from '../../../src/client/ui/locales.ts'
 
 function fixture() {
   const child = SessionId('child')
@@ -55,6 +58,32 @@ describe('ACP native fork coordinator', () => {
     await h.coordinator.fork(SessionId('source'), 7)
     expect(h.failed).toHaveBeenCalledExactlyOnceWith('source', undefined, 'fork-history-unsupported')
     expect(h.fork).not.toHaveBeenCalled()
+    expect(h.records.size).toBe(0)
+  })
+
+  it('guides users past a reply followed by input or tool activity in either language', () => {
+    const feedback = new AcpUiFeedback()
+    feedback.report('fork-history-unsupported')
+    for (const [locale, action] of [
+      [zh, '等下一条完整回复后再试'],
+      [en, 'try after the next reply'],
+    ] as const) {
+      const t = (key: keyof typeof en) => locale[key]
+      const toast = AcpOutcomeToast({ feedback, t } as never) as { props: { text: string } }
+      expect(toast.props.text).toContain(action)
+    }
+  })
+
+  it('bounds a long source title but keeps the exact identifier when recovering a child', () => {
+    const feedback = new AcpUiFeedback()
+    const t = (key: keyof typeof en, params?: { session: string }) =>
+      key === 'toastSessionOutcome' ? params!.session : en[key]
+    const label = () => (AcpOutcomeToast({ feedback, t } as never) as { props: { text: string } }).props.text
+    const id = 'session-11111111-1111-4111-8111-111111111111'
+    feedback.report('fork-history-unsupported', { id, title: '测试'.repeat(80) })
+    expect(label()).toBe('测试'.repeat(18) + '…')
+    feedback.report('fork-failed', { id, title: null })
+    expect(label()).toBe(id)
   })
 
   it('reports the current Agent capability without creating an empty child or a recovery intent', async () => {
@@ -70,10 +99,10 @@ describe('ACP native fork coordinator', () => {
     const h = fixture()
     h.unsupported.mockResolvedValue({ ok: true, value: true })
     const journal = h.journal('11111111-1111-4111-8111-111111111111', 'source', 8)
-    journal.write({ phase: 'creating' })
+    journal.replace(undefined, { phase: 'creating' })
     await h.coordinator.fork(SessionId('source'), 8)
     expect(h.coordinator.getSnapshot()?.kind).toBe('unknown')
-    journal.write({ phase: 'created', child: 'child' })
+    journal.replace({ phase: 'creating' }, { phase: 'created', child: 'child' })
     await h.coordinator.fork(SessionId('source'), 8)
     expect(h.unsupported).not.toHaveBeenCalled()
     expect(h.open).toHaveBeenCalledExactlyOnceWith('child')
@@ -83,7 +112,10 @@ describe('ACP native fork coordinator', () => {
   it('rechecks the journal after delayed evidence and lets native permissions handle an unavailable read', async () => {
     const h = fixture()
     h.unsupported.mockImplementationOnce(async () => {
-      h.journal('11111111-1111-4111-8111-111111111111', 'source', 8).write({ phase: 'created', child: 'child' })
+      h.journal('11111111-1111-4111-8111-111111111111', 'source', 8).replace(undefined, {
+        phase: 'created',
+        child: 'child',
+      })
       return { ok: true, value: true }
     })
     await h.coordinator.fork(SessionId('source'), 8)
@@ -125,6 +157,111 @@ describe('ACP native fork coordinator', () => {
     expect(h.open).toHaveBeenCalledOnce()
   })
 
+  it.each([
+    { phase: 'created', child: 'replacement' },
+    { phase: 'workspace-attach', child: 'child' },
+    { phase: 'creating' },
+  ])('leaves a replacement $phase record intact when retrying an old cleanup', async (replacement) => {
+    const h = fixture()
+    h.storage.removeItem.mockImplementationOnce(() => {
+      throw new Error('storage unavailable')
+    })
+    await h.coordinator.fork(SessionId('source'), 8)
+    const state = h.coordinator.getSnapshot()!
+    const key = [...h.records.keys()][0]!
+    h.records.set(key, JSON.stringify(replacement))
+    h.coordinator.retryCleanup(state)
+    expect(h.records.get(key)).toBe(JSON.stringify(replacement))
+    expect(h.storage.removeItem).toHaveBeenCalledOnce()
+    expect(h.coordinator.getSnapshot()).toBeNull()
+    expect(h.fork).toHaveBeenCalledOnce()
+    expect(h.open).toHaveBeenCalledOnce()
+  })
+
+  it('does not open or clear a superseded child when its registration finishes late', async () => {
+    const h = fixture()
+    const replacement = JSON.stringify({ phase: 'created', child: 'replacement' })
+    h.register.mockImplementationOnce(async () => {
+      h.records.set([...h.records.keys()][0]!, replacement)
+      return { ok: true, value: undefined }
+    })
+    await h.coordinator.fork(SessionId('source'), 8)
+    expect(h.open).not.toHaveBeenCalled()
+    expect([...h.records.values()]).toEqual([replacement])
+    await h.createCoordinator().fork(SessionId('source'), 8)
+    expect(h.open).toHaveBeenCalledExactlyOnceWith('replacement')
+    expect(h.fork).toHaveBeenCalledOnce()
+  })
+
+  it.each(['refusal', 'success'] as const)(
+    'ignores a late %s after another owner starts a new attempt',
+    async (result) => {
+      const h = fixture()
+      const start = Promise.withResolvers<void>()
+      const finish = Promise.withResolvers<void>()
+      h.fork.mockImplementationOnce(async ({ onCreated }) => {
+        start.resolve()
+        await finish.promise
+        if (result === 'refusal')
+          throw new SessionForkError(
+            new RemoteError('session/migration-required', 'migration required', {} as never),
+            SessionId('source'),
+          )
+        onCreated?.(h.child)
+        return h.child
+      })
+      const source = SessionId('source')
+      const original = h.coordinator.fork(source, 8)
+      await start.promise
+      const next = h.createCoordinator()
+      await next.fork(source, 8)
+      next.abandon(next.getSnapshot()!)
+      h.fork.mockRejectedValueOnce(new Error('response lost'))
+      await next.restart(next.getSnapshot()!)
+      expect(next.getSnapshot()?.kind).toBe('unknown')
+      const pending = [...h.records.entries()]
+      finish.resolve()
+      await original
+      expect([...h.records.entries()]).toEqual(pending)
+      expect(h.open).not.toHaveBeenCalled()
+      await h.createCoordinator().fork(source, 8)
+      expect(h.fork).toHaveBeenCalledTimes(2)
+    },
+  )
+
+  it('keeps a newer unknown attempt when an old abandonment dialog is accepted', async () => {
+    const h = fixture()
+    const source = SessionId('source')
+    h.fork.mockRejectedValue(new Error('response lost'))
+    await h.coordinator.fork(source, 8)
+    const first = h.coordinator.getSnapshot()!
+    const next = h.createCoordinator()
+    await next.fork(source, 8)
+    next.abandon(next.getSnapshot()!)
+    await next.restart(next.getSnapshot()!)
+    const pending = [...h.records.entries()]
+    h.coordinator.abandon(first)
+    expect([...h.records.entries()]).toEqual(pending)
+    expect(h.coordinator.getSnapshot()).toBeNull()
+    await h.coordinator.fork(source, 8)
+    expect(h.coordinator.getSnapshot()?.kind).toBe('unknown')
+    expect(h.fork).toHaveBeenCalledTimes(2)
+  })
+
+  it('accepts a pre-upgrade unknown journal only after explicit abandonment and restart', async () => {
+    const h = fixture()
+    const source = SessionId('source')
+    const key = 'dsh.acp.native-fork.v1:' + JSON.stringify([(await h.scope()).value, source, 8])
+    h.records.set(key, JSON.stringify({ phase: 'creating' }))
+    await h.coordinator.fork(source, 8)
+    h.coordinator.abandon(h.coordinator.getSnapshot()!)
+    expect(h.fork).not.toHaveBeenCalled()
+    await h.coordinator.restart(h.coordinator.getSnapshot()!)
+    expect(h.open).toHaveBeenCalledExactlyOnceWith('child')
+    expect(h.records.has(key)).toBe(false)
+    expect(h.records.size).toBe(1)
+  })
+
   it('archives an unknown attempt without dispatch, then requires a separate confirmation after reload', async () => {
     const h = fixture()
     h.fork.mockRejectedValueOnce(new Error('response lost'))
@@ -159,7 +296,7 @@ describe('ACP native fork coordinator', () => {
     expect(h.coordinator.getSnapshot()).toMatchObject({ kind: 'unknown', storageFailed: true })
     await h.coordinator.restart(h.coordinator.getSnapshot()!)
     expect(h.fork).toHaveBeenCalledOnce()
-    expect(h.journal('11111111-1111-4111-8111-111111111111', 'source', 8).read()).toEqual({ phase: 'creating' })
+    expect(h.journal('11111111-1111-4111-8111-111111111111', 'source', 8).read()).toMatchObject({ phase: 'creating' })
   })
 
   it('dismisses unknown-outcome recovery without clearing or starting another creation', async () => {

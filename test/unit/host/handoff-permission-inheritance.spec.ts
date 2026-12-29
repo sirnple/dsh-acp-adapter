@@ -63,6 +63,7 @@ function destinationFixture(options: FixtureOptions = {}) {
   const workspace = {
     id: 'workspace-1',
     path: '/workspace',
+    defaultEnvironmentId: 'env-1',
     sessionIds: ['source-session'] as string[],
     attachSession: vi.fn(async (id: string) => {
       if (!workspace.sessionIds.includes(id)) workspace.sessionIds.push(id)
@@ -112,6 +113,11 @@ function destinationFixture(options: FixtureOptions = {}) {
     permissionPresets,
     workspaceRegistry: {
       list: () => [workspace],
+      resolveBySession: () => workspace,
+      environments: {
+        get: () => ({ id: 'env-1', resources: [{ path: '/workspace' }] }),
+        mainDirectory: () => '/workspace',
+      },
       archivedSessionIds: [] as string[],
     },
     sessionController,
@@ -153,6 +159,7 @@ function destinationFixture(options: FixtureOptions = {}) {
     targetEvents,
     agents,
     workspace,
+    sessionController,
     permissionPresets,
   }
 }
@@ -171,7 +178,10 @@ describe('createHandoffDestination immediate permission inheritance', () => {
     expect(f.log).toEqual(['model:destination-id', 'permission:destination-id', 'flush'])
     expect(f.flush).toHaveBeenCalledWith(destination.session)
     expect(f.flushState).toEqual(['danger-full-access'])
-    expect(f.workspace.attachSession).toHaveBeenCalledWith('destination-id')
+    expect(f.sessionController.create).toHaveBeenCalledWith({
+      sessionId: 'destination-id',
+      workspaceId: 'workspace-1',
+    })
     expect(authorize).toHaveBeenCalled()
   })
 
@@ -314,7 +324,11 @@ function pickerFixture(options: FixtureOptions = {}) {
     logger: { warn: vi.fn() },
     get: vi.fn((name: keyof typeof services) => services[name]),
   }
-  const owner = new HandoffPickerDefault(ctx as unknown as Context, (provider) => provider.startsWith('acp-'))
+  const owner = new HandoffPickerDefault(
+    ctx as unknown as Context,
+    (provider) => provider.startsWith('acp-'),
+    () => false,
+  )
   return {
     owner,
     target,

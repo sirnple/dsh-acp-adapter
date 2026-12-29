@@ -5,9 +5,9 @@
 <h1 align="center">DSH ACP Adapter</h1>
 
 <p align="center">
-  <a href="https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.5"><img alt="DSH 0.3.0-rc.5" src="https://img.shields.io/badge/DSH-0.3.0--rc.5-4263EB"></a>
+  <a href="https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-rc.2"><img alt="DSH 0.4.0-rc.2" src="https://img.shields.io/badge/DSH-0.4.0--rc.2-4263EB"></a>
   <a href="https://www.npmjs.com/package/@sirnple/dsh-acp-adapter?activeTab=versions"><img alt="npm next" src="https://img.shields.io/npm/v/%40sirnple%2Fdsh-acp-adapter/next?label=npm%20next"></a>
-  <a href="https://github.com/sirnple/dsh-acp-adapter/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/sirnple/dsh-acp-adapter/actions/workflows/ci.yml/badge.svg?branch=0.3.0-alpha&amp;event=push"></a>
+  <a href="https://github.com/sirnple/dsh-acp-adapter/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/sirnple/dsh-acp-adapter/actions/workflows/ci.yml/badge.svg?branch=0.4.0-alpha&amp;event=push"></a>
 </p>
 
 [English](README.en.md) · [安装与更新](#安装与更新) · [连接 Agent](#连接-agent) · [排障](docs/native-reuse.md#排障与反馈)
@@ -20,22 +20,28 @@
 
 ## 安装与更新
 
+> 首次启动 0.4 前请[备份配置和会话](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-rc.1/docs/upgrade-guide/v0.4.0-alpha.1/workspace-environment/guide.zh.md)，旧版无法读取升级后的工作区和新的会话环境事件。
+
 **首次安装**　在 DSH「关于」里确认版本，打开 **插件 → 添加插件**，粘贴匹配的完整包名，点击 **安装** 并启用。
 
 | DSH        | 复制到「包名或地址」                              |
 | ---------- | ------------------------------------------------- |
-| 0.3.0-rc.5 | `@sirnple/dsh-acp-adapter@0.3.0-rc.5.2-sirnple.7` |
+| 0.4.0-rc.2 | `@sirnple/dsh-acp-adapter@0.4.0-rc.2.1-sirnple.1` |
 
-> 本仓库是 `sirnple` 维护的 fork，发布到 `@sirnple` npm 作用域；安装时请固定与当前 DSH 匹配的完整版本。
+> 本仓库是 `sirnple` 维护的 fork，发布到 `@sirnple` npm 作用域；`engines.dsh` 为 `^0.4.0-rc.2`（兼容 `0.4.x`）。
 
-**通过 npm 包名安装后更新**　打开 **插件 → 已安装 → ACP 适配器 → 版本**，点击 **重新检查**。展开列表，勾选 **显示预发布版本**，在匹配的版本旁点击 **更新** 并确认。通过本地包或 Git 安装时，详情页没有这份版本列表。
+**更新通过 npm 安装的插件**
 
-> 看到「没有可直接安装的新版本」时也可以展开列表查看 RC。省略版本号会安装 npm 的 `latest`，可能与当前 DSH 不兼容。[其他版本](https://github.com/sirnple/dsh-acp-adapter/releases) · [迁移旧配置](docs/agent-compatibility.md#旧配置与迁移)
+1. 打开 **插件 → 已安装 → ACP 适配器**。在右栏找到 **版本信息**，窄屏下切换到同名标签页。DSH 0.3 中叫「版本」。
+2. 点击 **重新检查**。即使提示「没有可直接安装的新版本」，也可以展开列表。只有查到比当前版本更新的预发布版时，才会出现 **显示预发布版本**。勾选后即可查看 Alpha 和 RC。
+3. 对照上表，在与当前 DSH 匹配的版本旁点击 **更新** 并确认。
+
+> 本地包和 Git 安装没有这份版本列表。安装时省略版本号会使用 npm 的 `latest`，可能与当前 DSH 不兼容。[其他版本](https://github.com/sirnple/dsh-acp-adapter/releases) · [迁移旧配置](docs/agent-compatibility.md#旧配置与迁移)
 
 ## 连接 Agent
 
 1. 在运行 DSH 的电脑上[安装并登录 Agent CLI](docs/agent-compatibility.md#启动与登录)。
-2. 打开 **插件 → ACP 适配器 → 添加 Agent**。搜索名称或启动命令，选中后保存，等待连接检查完成。
+2. 打开 **插件 → ACP 适配器 → 设置 → 添加 Agent**。DSH 0.3 可直接在插件详情中添加。搜索名称或启动命令，选中后保存，等待连接检查完成。
 3. 在新会话右下角打开模型菜单，按图标和名称选择 Agent。若连接成功但没有列出模型，选择 **Agent 当前配置**。
 
 ![ACP 适配器中的六个 Agent、连接状态和添加入口](docs/images/agents-zh.png)

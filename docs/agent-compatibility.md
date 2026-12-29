@@ -38,14 +38,16 @@ WorkBuddy Code CLI 与 CodeBuddy 共用入口。WorkBuddy 桌面内嵌程序和�
 
 适配器仅向 Antigravity 提示[预加载工具](https://antigravity.google/docs/mcp/#tool-loading-lazy-vs-eager)。当前会话可用的工具定义合计超过 32 KiB 时，适配器仍提供完整目录，交由客户端决定加载时机，避免每轮都请求加载大量参数说明。这个阈值由插件设定。客户端是否采纳提示取决于版本。维护者在已启用的 `mcp/tools/list` 诊断中可查看过滤后、添加提示前的 UTF-8 字节数 `schemaBytes` 和附带提示的工具数 `eagerHintCount`。`catalogBytes` 则包含提示，不能直接用于判断是否超过阈值。
 
-直连请求需要匹配当前会话的服务名和完整工具名。缺少 MCP 元数据时，还要核对对应的 `Run` 标题。标题本身不能授权，已停用的工具也不能通过旧请求执行。
+审批卡会显示实际操作，例如获取网页、搜索记忆或运行命令。延迟加载时，Antigravity 可能把这些操作统一标为执行命令。适配器核实请求后会按实际工具展示参数。修改文件时可展开查看完整补丁，申请扩大沙箱权限仍需人工确认。
+
+直连请求必须匹配当前会话的服务名和完整工具名。缺少 MCP 元数据时还要匹配 `Run` 标题。对延迟加载的 `call_mcp_tool`，适配器同时核对本次请求的 `ServerName`、`ToolName` 和 `MCP Tool <工具名>` 标题。可选的 `Arguments` 必须是对象。`_meta.antigravity.autoReview` 不能授权。身份冲突或出现额外字段时，原始请求会保留供人工核对。工具停用后，待处理的审批立即失效。
 
 ## 旧配置与迁移
 
 <details>
 <summary>升级后新建任务失败，或旧配置无法启动</summary>
 
-- **出现 `Unknown agent preset: acp-adapter`**。在 **设置 → Agent 预设 → 标准模式** 选择 **设为新任务默认**，再从模型菜单选择 Agent。原独立 ACP 预设的聊天记录保留。要在原会话继续，请先核对[存储与回退步骤](storage-maintenance.md)，使用兼容组合，例如 DSH `0.3.0-rc.3` 和插件 `0.3.0-rc.3.2`。
+- **出现 `Unknown agent preset: acp-adapter`**。在 **设置 → Agent 预设 → 标准模式** 选择 **设为新任务默认**，再从模型菜单选择 Agent。原独立 ACP 预设的聊天记录会保留。如需在旧版继续原会话，请先查看[回退要求](storage-maintenance.md)，在独立环境中恢复升级前的备份。旧版 DSH 可能无法打开已升级的工作区或会话。
 - **Qwen Code**。在未验证目录中按通用 ACP 重新检查连接。若 Windows 的旧 `.cmd` 启动失败，请填写实际可执行文件及参数。
 - **Kimi**。带 `runtime: kimi` 或无 runtime 且 ID 为 `kimi` 的配置保持停用。配置和历史保留，插件不会探测、启动或自动改用通用连接。可在设置里手动移除配置。
 - **Devin**。会话直接提供工具桥。插件不会删除此前创建的用户 MCP 配置和启动器。

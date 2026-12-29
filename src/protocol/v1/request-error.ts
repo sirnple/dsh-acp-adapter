@@ -37,6 +37,23 @@ function isServerError(status: unknown): boolean {
   return typeof status === 'number' && Number.isInteger(status) && status >= 500 && status < 600
 }
 
+function codexTransport(info: unknown) {
+  const transport = fields(info)
+  return fields(
+    transport.httpConnectionFailed ??
+      transport.responseStreamConnectionFailed ??
+      transport.responseStreamDisconnected ??
+      transport.responseTooManyFailedAttempts,
+  )
+}
+
+// codex-acp 2.18 v1 returns a single tagged cause with a nullable HTTP
+// status. This is the provider connection, not the client's ACP transport.
+function codexConnectionFailed(info: unknown): boolean {
+  const cause = codexTransport(info)
+  return cause.httpStatusCode === null && Object.keys(cause).length === 1 && Object.keys(fields(info)).length === 1
+}
+
 // A false auth rejection after dispatch blocks the session for recovery.
 // Only accept a direct failure, including the SDK's internal-error prefix.
 const authRejection =
@@ -83,13 +100,7 @@ export function classifyRequestError(
   const info = data.codexErrorInfo
   if (peer === codexPeer && info === 'modelNotFound') return 'ACP_MODEL_UNAVAILABLE'
   if (peer === codexPeer && info === 'sessionBudgetExceeded') return 'resource-exhausted'
-  const transport = fields(info)
-  const cause =
-    transport.httpConnectionFailed ??
-    transport.responseStreamConnectionFailed ??
-    transport.responseStreamDisconnected ??
-    transport.responseTooManyFailedAttempts
-  const status = data.httpStatusCode ?? statusCode ?? data.status ?? fields(cause).httpStatusCode
+  const status = data.httpStatusCode ?? statusCode ?? data.status ?? codexTransport(info).httpStatusCode
   if (
     status === 401 ||
     info === 'unauthorized' ||
@@ -115,6 +126,8 @@ export function classifyRequestError(
     return 'ACP_RATE_LIMITED'
   if (info === 'serverOverloaded' || info === 'internalServerError') return 'ACP_UPSTREAM_ERROR'
   if (isServerError(status)) return 'ACP_UPSTREAM_ERROR'
+  if (peer === codexPeer && status == null && (info === 'flexUnavailable' || codexConnectionFailed(info)))
+    return 'ACP_UPSTREAM_ERROR'
 }
 
 // Chat errors can outlive the session or be viewed on another machine.
@@ -122,7 +135,7 @@ export function classifyRequestError(
 function resetTimestamp(value: unknown): string | undefined {
   const time =
     typeof value === 'string' &&
-    /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(value) &&
+    /^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(value) &&
     new Date(value.slice(0, 10)).toJSON()?.startsWith(value.slice(0, 10))
       ? Date.parse(value)
       : typeof value === 'number' && Number.isSafeInteger(value)
@@ -143,7 +156,9 @@ function retryHint(error: RequestError, zh: boolean, peer?: string): string {
   const nested =
     (data.meterId == null || data.meterId === limit.rateLimitType) &&
     (peer !== claudePeer || limit.status === 'rejected')
-  const date = resetTimestamp(data.resetsAt ?? (nested ? limit.resetsAt : undefined))
+  const date =
+    (peer !== claudePeer || data.errorKind === 'rate_limit') &&
+    resetTimestamp(data.resetsAt ?? (nested ? limit.resetsAt : undefined))
   if (date) return zh ? `重置时间为 ${date}。` : `Resets at ${date}.`
   // An OpenCode workspace budget does not reset on HTTP Retry-After.
   if (peer === 'OpenCode' && classifyOpenCodeError(error) === 'resource-exhausted') return ''
@@ -156,23 +171,42 @@ function retryHint(error: RequestError, zh: boolean, peer?: string): string {
   return ''
 }
 
+// Inspect each field name once. Retain simple assignments for the shared
+// redactor, but do not display a fragment of a header or compound value.
+function unsafeAssignment(line: string): boolean {
+  const labels =
+    /(?<![\w-])(?=[\w-]*(?:token|key|secret|passw(?:or)?d|credential|cookie|authorization))[\w-]+["']?\s*([:=])\s*(\S*)/gi
+  for (const [, separator, value] of line.matchAll(labels)) {
+    if (separator === ':' || !value || /["'`\\{}[\]]|,\S/.test(value)) return true
+  }
+  return false
+}
+
 // Never serialize error.data, tool inputs, stack traces, or streamed text.
 // Redact before applying a length bound, including for top-level errors.
 function diagnostic(value: unknown): string {
   if (typeof value !== 'string' || value.length > 8192) return ''
   // A quota notice can contain an account link and the only reset time.
   const line = value
-    .replace(/^internal (?:server )?error:\s*/i, '')
+    .replace(/^\s*internal (?:server )?error:\s*/i, '')
+    // The shared redactor treats "tokens:" as a credential label. Rephrase
+    // only complete, known numeric counters. The rest still gets scanned.
+    .replace(
+      /^[ \t]*(input|output|total|remaining|cache[ _]?(?:read|write))[ _]?tokens[ \t]*:[ \t]*(0|[1-9]\d{0,14})(?=$|\.(?:[ \t]|$))/i,
+      (_, kind: string, count: string) =>
+        `${count} ${kind.toLowerCase().replace(/^cache[ _]?/, 'cache ')} token${count === '1' ? '' : 's'}`,
+    )
     // Parentheses can be part of a URL query. Only restore the punctuation
     // used around a plan link in a Codex usage notice.
     .replace(/\bhttps?:\/\/\S+/gi, (url) => (url.endsWith('),') ? '[URL]),' : '[URL]'))
-  // Drop compound headers, quoted assignments, command lines and response
-  // bodies. A token-by-token replacement can leave a second credential visible.
+  // Drop compound headers, complex or incomplete assignments, command lines
+  // and response bodies. A partial mask can leak a second credential or
+  // treat the next diagnostic as the value of a dangling assignment.
   if (
-    /(?:^|\s)--?[\w-]+(?:\s|=)|[{\[]\s*["'{]|-----BEGIN |<\/?[a-z][\w:-]*(?:\s|>)/i.test(line) ||
+    /(?:^|[\s"'])--?[\w-]+(?:\s|=|["'])|[{\[]\s*["'{]|-----BEGIN |<\/?[a-z][\w:-]*(?:\s|>)/i.test(line) ||
     /(?:\/(?:Users|home)\/|[A-Z]:[\\/]Users[\\/])/i.test(line) ||
     /\b(?:cookie|authorization|key)\s*[:=]|\b(?:api[ _-]?key|bearer|basic)\s+\S/i.test(line) ||
-    /\b[\w-]*(?:token|key|secret|passw(?:or)?d|credential|cookie|authorization)[\w-]*["']?\s*[:=]\s*["']/i.test(line)
+    unsafeAssignment(line)
   )
     return ''
   const text =
@@ -180,6 +214,18 @@ function diagnostic(value: unknown): string {
       .trim()
       .split(/[\r\n\u0085\u2028\u2029]/, 1)[0] ?? ''
   return /^(?:internal (?:server )?error[.!]?|[\[{].*)$/i.test(text) ? '' : text
+}
+
+// Keep independent provider fields separate through the final redaction.
+// Otherwise an assignment like token=<redacted> absorbs the next word.
+function joinDiagnostics(zh: boolean, ...lines: (string | false | undefined)[]): string {
+  let text = ''
+  for (const line of lines) {
+    if (!line) continue
+    if (text && (!zh || !/[。！？]$/.test(text))) text += ' '
+    text += line
+  }
+  return text
 }
 
 export function signInFailureHint(error: RequestError, zh: boolean): string {
@@ -205,7 +251,11 @@ export function codeBuddyRefusalFailure(response: PromptResponse, zh: boolean) {
     kind === 'auth_required' ? signInFailureHint(error, zh) : requestFailureMessage(error, code, zh, { peer })
   return {
     code,
-    message: reason + (zh ? '继续对话时，Agent 会跳过本轮内容。' : ' The Agent will skip this turn when you continue.'),
+    message: joinDiagnostics(
+      zh,
+      reason,
+      zh ? '继续对话时，Agent 会跳过本轮内容。' : 'The Agent will skip this turn when you continue.',
+    ),
   }
 }
 
@@ -236,18 +286,71 @@ interface FailureOptions {
   internalFallback?: () => string | undefined
 }
 
+// The v1 quota wrapper omits codexErrorInfo. Match complete CLI notices
+// only when Codex has not already identified a specific meter.
+function codexSpendLimit(message: string) {
+  switch (message) {
+    case 'Your API key has reached its spend limit.':
+      return 'apiKeySpendLimitExceeded'
+    case 'Your API project has reached its spend limit.':
+      return 'projectSpendLimitExceeded'
+    case 'Your API organization has reached its spend limit.':
+    case 'The organization spending limit has been reached.':
+      return 'organizationSpendLimitExceeded'
+    case 'Your workspace is out of credits. Add credits to continue.':
+    case 'Your workspace is out of credits. Ask your workspace owner to refill in order to continue.':
+      return 'workspaceCredits'
+    case 'You hit your spend cap set in your workspace. Increase your spend cap to continue.':
+    case 'You hit your spend cap set by the owner of your workspace. Ask an owner to increase your spend cap to continue.':
+      return 'workspaceCap'
+  }
+}
+
+// A private pool name can appear in any field, even on an HTTP 429.
+// Keep only the validated retry instruction before selecting a failure hint.
+const namedCodexLimit = /You['’]ve hit your usage limit for\s/i
+function publicLimitDetail(line: string): string {
+  if (!namedCodexLimit.test(line)) return line
+  const suffix =
+    /^You['’]ve hit your usage limit for [^\r\n]{1,128}\. Switch to another model now, or (try again at .{4,49})$/i.exec(
+      line.replace(/^(?:Quota exceeded:|Usage limit reached\.)\s*/i, ''),
+    )?.[1]
+  return suffix && codexRetryClock(suffix) ? suffix : ''
+}
+
+function codexRetryHint(lines: string[], zh: boolean, fallback?: string) {
+  const clocks = [...new Set(lines.flatMap((line) => codexRetryClock(line) ?? []))]
+  const clock = clocks.length === 1 ? clocks[0] : clocks.length === 0 ? fallback : undefined
+  return clock && (zh ? `请在 ${clock} 重试。` : `Try again at ${clock}.`)
+}
+
 function codexQuotaMessage(
-  data: Record<string, unknown>,
-  nativeQuota: boolean,
+  error: RequestError,
   details: string[],
+  named: boolean,
   retry: string,
   zh: boolean,
   options: FailureOptions,
 ) {
-  const usage = /^(?:You've hit your usage limit|Usage limit reached)\.(?: |$)/i
-  const extra = [...new Set(details.map((line) => line.replace(usage, '')).filter(Boolean))]
-  const format = (hint: string) => [hint, retry, ...extra].filter(Boolean).join(zh ? '' : ' ')
-  switch (data.codexErrorInfo) {
+  const data = fields(error.data)
+  const nativeQuota = error.code === -32003
+  const usage = /^(?:You['’]ve hit your usage limit|Usage limit reached)\.(?: |$)/i
+  const spend = nativeQuota && data.poolId == null && data.codexErrorInfo == null && codexSpendLimit(error.message)
+  const extra = spend ? [] : [...new Set(details.map((line) => line.replace(usage, '')).filter(Boolean))]
+  const format = (hint: string) => joinDiagnostics(zh, hint, retry, ...extra)
+  switch (spend || data.codexErrorInfo) {
+    case 'workspaceCredits':
+      return format(
+        zh
+          ? '工作区余额已用完。请工作区所有者补充余额。'
+          : 'The workspace is out of credits. A workspace owner can add credits.',
+      )
+    case 'workspaceCap':
+      return format(
+        zh
+          ? '已达到工作区设置的支出上限。请联系工作区所有者。'
+          : 'You reached the workspace spending cap. Contact a workspace owner.',
+      )
     case 'sessionBudgetExceeded':
       return format(
         zh ? '本次会话的预算已用完。请检查会话预算。' : 'This session ran out of budget. Check its spending limit.',
@@ -285,32 +388,27 @@ function codexQuotaMessage(
   }
   if (data.codexErrorInfo !== 'usageLimitExceeded' && data.code !== 'insufficient_quota') {
     if (!nativeQuota) return
-    if (details.length === 1 && details[0] === 'The organization spending limit has been reached.')
-      return zh
-        ? '组织的支出已达上限。请联系管理员。'
-        : 'Your organization reached its spending limit. Contact your administrator.'
-    if (typeof data.poolId !== 'string' && !details.some((line) => usage.test(line)))
+    if (!named && typeof data.poolId !== 'string' && !details.some((line) => usage.test(line)))
       return format(
         zh
           ? 'Codex 已达到用量或支出上限。请在 Codex 中查看账户用量。'
           : 'Codex reached a usage or spending limit. Check your usage in Codex.',
       )
   }
-  const clocks = [...new Set(extra.flatMap((line) => codexRetryClock(line) ?? []))]
-  const clock =
-    clocks.length === 1
-      ? clocks[0]
-      : !nativeQuota &&
-          data.codexErrorInfo === 'usageLimitExceeded' &&
-          !extra.some((line) => /\d|try again|reset/i.test(line))
-        ? options.streamRetryAt
-        : undefined
-  const when = clock && (zh ? `请在 ${clock} 重试。` : `Try again at ${clock}.`)
+  const fallback =
+    !nativeQuota &&
+    data.codexErrorInfo === 'usageLimitExceeded' &&
+    !named &&
+    !extra.some((line) => /\d|try again|reset/i.test(line))
+      ? options.streamRetryAt
+      : undefined
+  const when = codexRetryHint(extra, zh, fallback)
   // A reviewer may use a different allowance. Attribute its clock explicitly
   // and never substitute it for a model reset or a more specific limit.
   const review =
     !retry &&
     !when &&
+    !named &&
     !extra.length &&
     data.poolId == null &&
     (data.codexErrorInfo === 'usageLimitExceeded' || (nativeQuota && details.some((line) => usage.test(line)))) &&
@@ -318,27 +416,74 @@ function codexQuotaMessage(
   const reviewAdvice =
     review && (zh ? `自动审批提示可在 ${review} 重试。` : `Auto-review suggests trying again at ${review}.`)
   const window = nativeQuota && options.quotaWindow
-  const scoped = nativeQuota && typeof data.poolId === 'string' && data.poolId !== 'codex'
+  const scoped = named || (nativeQuota && typeof data.poolId === 'string' && data.poolId !== 'codex')
   const period = window === 'PT5H' ? (zh ? '5 小时' : '5-hour ') : window === 'P7D' ? (zh ? '本周' : 'weekly ') : ''
   const hint = zh
     ? `${scoped ? '本次请求适用的' : 'Codex '}${period}额度已用完。`
     : scoped
       ? `This request reached its ${period}usage limit.`
       : `You’ve reached your ${period}Codex usage limit.`
-  const more = extra.filter((line) => !codexRetryClock(line)).join(' ')
+  const more = extra.filter((line) => !codexRetryClock(line))
   const next =
     retry ||
     when ||
     reviewAdvice ||
-    (!more && (zh ? '请在「套餐与额度」或 Codex 中查看用量。' : 'Check your usage in Plan and quota or in Codex.'))
+    (!more.length &&
+      (zh ? '请在「套餐与额度」或 Codex 中查看用量。' : 'Check your usage in Plan and quota or in Codex.'))
   const admin =
     extra.some((line) => /^To get more access now, send a request to your admin or /i.test(line)) &&
     (zh ? '如需提前恢复，请联系管理员。' : 'For earlier access, contact your administrator.')
-  return [hint, next, admin, more].filter(Boolean).join(zh ? '' : ' ')
+  const switchModel = named && (zh ? '可切换模型。' : 'You can switch models.')
+  return joinDiagnostics(zh, hint, switchModel, next, admin, ...more)
+}
+
+// The v1 placeholder "Codex turn failed." can accompany a specific cause.
+// Explain that cause before considering earlier automatic review failures.
+function codexFailureHint(info: unknown, code: string, zh: boolean) {
+  if (code === 'ACP_UPSTREAM_ERROR') {
+    if (info === 'flexUnavailable')
+      return zh
+        ? 'Codex Flex 服务暂不可用。请稍后重试或切换服务层级。'
+        : 'Codex Flex is unavailable. Try again later or switch service tiers.'
+    if (codexConnectionFailed(info))
+      return zh
+        ? 'Codex 与模型服务的连接失败或中断。重试前请核对本轮已完成的操作。'
+        : 'Codex could not establish or maintain a connection to the model service. Check completed actions before retrying.'
+  }
+  if (code !== 'ACP_PROTOCOL_ERROR') return
+  switch (info) {
+    case 'cyberPolicy':
+    case 'misalignmentPolicyViolation':
+      return zh ? '模型服务的安全策略拒绝了本次请求。' : 'The model service’s safety policy blocked this request.'
+    case 'badRequest':
+      return zh
+        ? 'Codex 请求无效。请检查输入和模型设置。'
+        : 'The Codex request was invalid. Check the input and model settings.'
+    case 'sandboxError':
+      return zh
+        ? 'Codex 沙箱执行失败。请检查执行环境和权限。'
+        : 'The Codex sandbox failed. Check the execution environment and permissions.'
+    case 'threadRollbackFailed':
+      return zh
+        ? 'Codex 未能回退会话。请先核对会话内容。'
+        : 'Codex could not roll back the session. Check the conversation before continuing.'
+  }
 }
 
 function claudeFailureHint(data: Record<string, unknown>, code: string, zh: boolean) {
   if (code === 'ACP_PROTOCOL_ERROR') {
+    if (data.errorKind === 'oauth_org_not_allowed')
+      return zh
+        ? '当前组织不允许使用此 Claude 登录。请核对组织或联系管理员。'
+        : 'This Claude sign-in is not allowed for the organization. Check the organization or contact your administrator.'
+    if (data.errorKind === 'invalid_request')
+      return zh
+        ? 'Claude 请求无效。请检查输入和模型设置。'
+        : 'The Claude request was invalid. Check the input and model settings.'
+    if (data.errorKind === 'max_output_tokens')
+      return zh
+        ? 'Claude 已达到单次输出长度上限。请分段生成内容。'
+        : 'Claude reached its output limit. Ask for the response in smaller parts.'
     if (data.errorKind === 'verification_required')
       return zh ? '需要验证组织信息，请联系管理员。' : 'Ask your administrator to verify the organization.'
     if (data.errorKind === 'cloud_credential_error')
@@ -397,9 +542,10 @@ export function requestFailureMessage(
   const exhausted = code === 'ACP_RESOURCE_EXHAUSTED'
   const retry =
     exhausted || code === 'ACP_RATE_LIMITED' || code === 'ACP_UPSTREAM_ERROR' ? retryHint(error, zh, options.peer) : ''
+  const codexHint = codex && error.code === -32603 && codexFailureHint(data.codexErrorInfo, code, zh)
   const specific =
     options.peer === 'OpenCode' ? openCodeFailureHint(error, zh) : buddy ? codeBuddyFailureHint(error, zh) : undefined
-  if (specific) return [specific, retry].filter(Boolean).join(zh ? '' : ' ')
+  if (specific) return joinDiagnostics(zh, specific, retry)
   const claude =
     options.peer === claudePeer && (error.code === -32603 || error.code === -32003)
       ? claudeFailureHint(data, code, zh)
@@ -442,13 +588,18 @@ export function requestFailureMessage(
     details.push(explanation(data.message), explanation(data.additionalDetails))
     if (buddy && !top && data.category === 'internal') details.push(explanation(data.details))
   }
-  const lines = [...new Set(details.filter(Boolean))]
+  const named = details.some((line) => namedCodexLimit.test(line))
+  const lines = [...new Set(details.map(publicLimitDetail).filter(Boolean))]
+  if (named && code === 'ACP_RATE_LIMITED') {
+    const next = retry || codexRetryHint(lines, zh) || (zh ? '请稍后重试。' : 'Try again later.')
+    return joinDiagnostics(zh, providerFailureHint(code, zh), next)
+  }
   const quota =
     exhausted &&
     ((codex && error.code === -32003) ||
       (error.code === -32603 && (codex || (!options.peer && data.codexErrorInfo !== undefined)))) &&
-    codexQuotaMessage(data, error.code === -32003, lines, retry, zh, options)
-  let hint = providerFailureHint(code, zh)
+    codexQuotaMessage(error, lines, named, retry, zh, options)
+  let hint = codexHint || providerFailureHint(code, zh)
   if (codex && code === 'ACP_PROTOCOL_ERROR' && error.code === -32603 && data.codexErrorInfo === 'tooManyDenials') {
     const approval = !lines.length && options.internalFallback?.()
     if (approval) return approval
@@ -459,13 +610,16 @@ export function requestFailureMessage(
   else if (exhausted && (data.code === 'insufficient_quota' || error.code === -32011))
     hint = zh ? '可用额度已用完。' : 'You’ve reached your usage limit.'
   if (!retry && !lines.length) {
-    if (code === 'ACP_RATE_LIMITED' || code === 'ACP_UPSTREAM_ERROR') hint += zh ? '请稍后重试。' : ' Try again later.'
+    if (!codexHint && (code === 'ACP_RATE_LIMITED' || code === 'ACP_UPSTREAM_ERROR'))
+      hint += zh ? '请稍后重试。' : ' Try again later.'
     if (exhausted && (!claude || data.errorKind === 'rate_limit'))
-      hint += zh ? '请查看账户用量。' : 'Check your account usage.'
+      hint = joinDiagnostics(zh, hint, zh ? '请查看账户用量。' : 'Check your account usage.')
   }
-  const detail = quota || [hint, retry, ...lines].filter(Boolean).join(zh ? '' : ' ')
+  const detail = quota || joinDiagnostics(zh, hint, retry, ...lines)
   // Only a generic internal failure can fall back to verified Host observations.
-  const message = detail || (error.code === -32603 && code === 'ACP_PROTOCOL_ERROR' && options.internalFallback?.())
+  const generic = data.codexErrorInfo == null || data.codexErrorInfo === 'other'
+  const message =
+    detail || (generic && error.code === -32603 && code === 'ACP_PROTOCOL_ERROR' && options.internalFallback?.())
   if (message) return publicAcpErrorMessage(message)
   return zh ? 'Agent 无法完成本次请求。' : 'The Agent could not complete this request.'
 }

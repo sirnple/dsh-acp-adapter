@@ -96,6 +96,20 @@
   line-height: 18px;
   color: var(--dsw-alias-label-tertiary);
 }
+.modelSettingsLink {
+  align-self: flex-start;
+  justify-self: start;
+  max-width: 100%;
+  min-height: 28px;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.modelSettingsLink,
 .guideLink {
   color: var(--dsw-alias-link);
   text-decoration: underline;
@@ -409,6 +423,10 @@
   flex-direction: column;
   gap: 6px;
 }
+.field,
+.error[tabindex] {
+  scroll-margin-block: 16px;
+}
 .preferenceDetails {
   font-size: 13px;
 }
@@ -435,7 +453,7 @@
   margin-block: 10px 6px;
 }
 /* Move a long choice below its label before the selected value is clipped. */
-.preferenceRow:has(> select) {
+.preferenceRow.withSelect {
   flex-wrap: wrap;
   row-gap: 4px;
 }
@@ -492,7 +510,7 @@
 .input {
   min-width: 0;
 }
-.input:has(input:disabled) {
+.input.inputDisabled {
   opacity: 0.6;
 }
 .input.inputInvalid,
@@ -590,6 +608,7 @@
 }
 .settingGroup > summary:focus-visible,
 .preferenceDetails summary:focus-visible,
+.modelSettingsLink:focus-visible,
 .guideLink:focus-visible {
   outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: 2px;

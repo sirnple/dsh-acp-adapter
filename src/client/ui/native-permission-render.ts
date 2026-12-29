@@ -10,7 +10,7 @@ import type { AcpUiFeedback } from '../data/feedback.ts'
 import type { AcpScopeSnapshot } from '../data/logic.ts'
 import type { ManagedAcpRouteCatalog, UseRouteOwnership } from '../data/managed-routes.ts'
 import { MountedAcpAgentControl } from './AcpAgentControl.ts'
-import type { ComposerDefaultProvider } from './composer-provider.ts'
+import type { ComposerDefaults } from '../coordinator/composer-catalog.ts'
 import type { EntryProps } from './native-tool-renderer.ts'
 import type { SessionAccessSource } from './session-action-access.ts'
 
@@ -50,8 +50,7 @@ export interface AcpPermissionRendererOptions {
   readonly sessionAccessSource: SessionAccessSource
   readonly nativeStopLabel: () => string
   readonly feedback: Pick<AcpUiFeedback, 'report'>
-  readonly getDefaultSelection: () => Promise<{ provider: string; model: string } | undefined>
-  readonly composerDefault: ComposerDefaultProvider
+  readonly defaults: ComposerDefaults
 }
 
 /** Create the ACP permission slot renderer with stable hooks and transport props. */
@@ -79,8 +78,7 @@ export function createAcpPermissionRenderer(
       useAgentSettings,
       nativeStopLabel: options.nativeStopLabel,
       feedback: options.feedback,
-      getDefaultSelection: options.getDefaultSelection,
-      ...options.composerDefault,
+      defaults: options.defaults,
     } as never)
   }
 }

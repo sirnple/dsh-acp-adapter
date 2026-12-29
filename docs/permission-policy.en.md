@@ -4,7 +4,9 @@
 
 **Need a person to answer every request?** Turn off AI approval in the adapter and check the Agent’s own ask rules and DSH approval settings. The Agent decides when to ask. A built-in tool that runs directly sends no approval request to DSH.
 
-Check the scope beside blank or duplicate options. A standing grant can affect future calls. A pending request is cancelled if the operation changes or finishes. Verify any new request before answering.
+The adapter's approval card lists one-time choices before ongoing ones. Check the scope beside blank or duplicate options. A standing grant can affect future calls. Check the confirmation button and the Agent's wording before submitting. A pending request is cancelled if the operation changes or finishes. Verify any new request before answering.
+
+Check the target and arguments for file reads, searches and commands. If the tool identity cannot be verified, open **Request details** to see the original request. Allowing one read once grants no access to the next file.
 
 For a verified DSH `apply_patch` request, the card lists file operations and both paths of a move. Open **Request details** to read the full patch before deciding. If the file list cannot be verified, inspect the original request. Conflicting tool identities or an incomplete DSH patch require human review. An automatic allow cannot approve them.
 
@@ -26,7 +28,7 @@ DSH defaults to `ask`. The `never` policy immediately rejects requests requiring
 
 ## Team-scoped rules and background runs
 
-In the lead chat, open **Select model → Subagents → When human input is needed**. This setting affects subsequent requests from ACP leads and members managed by the adapter in this team. You can set it before creating the first member. Choose **Global** to restore the default from **Plugin details → Sessions and collaboration → Delegation and teams**.
+In the lead chat, open **Select model → Subagents → When human input is needed**. This setting affects subsequent requests from ACP leads and members managed by the adapter in this team. You can set it before creating the first member. Choose **Global** to restore the default from **Plugin details → Settings → Sessions and collaboration → Delegation and teams**.
 
 - **Lead only** is the initial default. Only the lead can ask you. Members work in the background.
 - **Lead and members** lets members wait for human input. Review pending requests in the lead chat or open the member chat.
@@ -40,12 +42,14 @@ Independent reviews can incur review costs even for background tasks.
 
 ## Session tools
 
-Open **Plugin details → Sessions and collaboration → Session tools** to manage two independent, plugin-wide switches. Both are on by default.
+Open **Plugin details → Settings → Sessions and collaboration → Session tools** to manage two independent, plugin-wide switches. Both are on by default.
 
 - **Allow models to start Agent chats** lets a model use `create_agent_session` during a workspace owner’s request in a main chat. It can start an independent chat with a configured Agent and one of its listed models. The new chat starts without the original history. An optional first task may incur model charges. Subagents and guests cannot use this tool to start chats.
-- With **Allow handoff recipients to read the original chat** on, new handoff drafts have the history checkbox selected by default. **To send only the summary and your instructions, clear the checkbox before sending.** After you send the handoff, the authorized recipient can use `read_handoff_history` to search earlier user and assistant messages from completed turns by keyword or speaker. Each read checks the grant, workspace, directories and sharing scope. Turning the switch off also blocks further reads through this tool by earlier recipients. Already delivered content stays in the chat.
+- **By default, you share only the summary you review and your instructions.** Turning on **Offer the option to share chat history at handoff** makes a checkbox available. Select it in the sending window to share history. Select it again after editing or reopening a draft, or if delivery was refused. The recipient may find details you removed from the summary in the original chat. After you send the handoff, the authorized recipient can use `read_handoff_history` to search earlier user and assistant messages from completed turns by keyword or speaker. Each read checks the receiving session, provider and model, grant, workspace, tool execution host, directories and sharing scope. Switching to another model stops further lookups. Turning the switch off also blocks further reads through this tool by earlier recipients. Already delivered content stays in the chat.
 
-With both switches off, you can still start chats manually or hand off a summary. Automatic delivery of a first task or handoff requires local DSH tool execution in both chats. For remote hosts or legacy SSH settings, verify the destination host and send manually. Copying a handoff grants no history access.
+Handoff consent controls only `read_handoff_history`. You can use sidebar search yourself. If you separately enable the DSH session search tools and approve a search, the new session may find the original conversation in the same working directory. To share just the summary, also review those tool permissions.
+
+With both switches off, you can still start chats manually or hand off a summary. Automatic delivery of a first task or handoff requires both chats to allow and select the local machine for DSH tools. For remote hosts or legacy SSH settings, verify the destination host and send manually. Copying a handoff grants no history access.
 
 ## Local files and DSH tools
 
@@ -61,7 +65,9 @@ On Windows with `@opencode/cli`, specify the npm launcher `opencode.cmd` and arg
 
 Existing Ask and Deny rules take precedence. Build may already allow some actions. A project grant saves a prompt only when the tool would otherwise ask and no other rule matches. DSH still checks arguments and execution rights.
 
-File tools that accept an explicit host or resolve one dynamically stay on DSH. They are ineligible for name-based grants and local file routing. Host selection has its own approval rules.
+When you select a file operation for Agent-native execution in the same project, the corresponding DSH tool cannot use a project grant to skip approval. Normal permission checks still apply if DSH keeps the tool for rereading files or sandboxed operations.
+
+File tools that accept an explicit host or resolve one dynamically stay on DSH. They are ineligible for name-based grants and local file routing. Host selection has its own approval rules. Removing the local machine from a session’s allowed hosts invalidates existing project tool grants on that connection.
 
 DSH stores grants in the Agent profile. OpenCode reads them through process-private configuration, leaving existing files intact. Use a per-user temporary directory on Windows. Project grants exclude SSH, other directories or modes, incompatible inline settings and unverifiable CLIs, connections, services or tools.
 
@@ -81,12 +87,16 @@ CodeBuddy `auto` can write files without sending DSH a request, even with `permi
 
 ## AI approval
 
-1. In **Plugin details → Approvals → AI approval**, select a source and model, then enable review. It is off by default. You can use the same Agent and model, another model, another Agent or a DSH text model. Long lists support search by source, name or model ID.
+DSH’s **Auto review** task and this plugin’s **AI approval** have separate settings. Changing DSH’s auxiliary model does not enable the plugin’s reviewer or change its selected model. If DSH routes an auxiliary review to the active ACP provider, the call is blocked. Select a native model for that task or review manually.
+
+1. In **Plugin details → Settings → Approvals → AI approval**, select a source and model, then enable review. It is off by default. You can use the same Agent and model, another model, another Agent or a DSH text model. Long lists support search by source, name or model ID.
 2. Each review runs in a separate session or a single text request. The reviewer cannot take over the working session or run tools. The provider receives the redacted task and operation, which may include paths or edits. Review uses the current account and may consume quota.
 3. On first enablement, an authorized operation below high risk is allowed once. A high-risk action or one that explicitly conflicts with the task is declined once. Turn on **Ask me before AI declines an action** to decide these requests yourself. The configuration values are `highRiskAction: deny` and `highRiskAction: ask`, respectively. An older configuration with only `aiApproval: true` retains manual review.
 4. A shield on the composer shows review is available. A clock shows a review in progress. With audit access, select the badge to inspect the action, model judgment and final decision source for each request. A refusal and any suggested alternative also appear in the chat. Parameters and explanations are redacted. Missing information in older records is marked unavailable, while existing backups retain their original contents.
 
 Missing models, identity changes, ambiguous single-use options, unclear authority and timeouts follow the chat’s human or background policy. Stopping a turn or disconnecting invalidates a pending answer. A refusal reason can reach the same connection in the next independently submitted message.
+
+Codex checks the available provider settings, login type and workspace before sharing evidence and again before accepting a decision. If the review model reports a usage limit, the approval card points you to the review account. This applies to the review only. Check the working Agent’s usage separately in Plan and usage.
 
 ### Choosing a review model
 
@@ -108,6 +118,7 @@ Eligible local Devin and OpenCode sessions on macOS and Linux can request a revi
 - **Claude Agent**. Direct installations of `claude-agent-acp` 0.117.1 and 0.119.2 qualify for some file reads and foreground Bash commands. Tool updates, arguments and one-time choices must agree. Explicit Ask rules, writes, web fetches, subtasks and ambiguous requests stay manual. Enable this again after switching review models. For file configuration, set `includeClaude: true` inside `reviewSelection`.
 - **Codex, CodeBuddy and Antigravity**. Some ordinary requests are indistinguishable from explicit confirmation rules. Existing session policies handle these requests.
 - When using Claude Agent or Codex as the reviewer, re-check and reselect the model after changing its local `settings.json` or `config.toml`. Changes to the model or service during a review return the request to manual handling.
+- When Codex uses a ChatGPT login, the adapter checks the account, selected workspace and service policies during review. If verification fails, confirm the login and workspace in Codex and decide the pending request manually.
 
 ### Devin
 

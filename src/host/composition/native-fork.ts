@@ -6,6 +6,7 @@ import type { SessionLogSnapshot } from '@deepseek-ai/dsh-session-query'
 import type {} from '@deepseek-ai/dsh-session-query'
 import { acpCanonicalHash16, type AcpBindingData, type AcpSidecar } from '../../persistence/sidecar.ts'
 import { acpReplayPayloadOf, type AcpReplayPayloadV1 } from '../../domain/session/acp-replay-payload.ts'
+import { isSemanticSessionEvent } from '../../domain/session/session-facts.ts'
 import type { AcpNativeForkSource } from '../../persistence/native-fork-source.ts'
 import { AcpNativeForkError } from '../../domain/session/native-fork-error.ts'
 import { acpForkMessage } from '../../contract/fork-messages.ts'
@@ -109,12 +110,26 @@ async function replyForkUnsupported(
     end !== source.seq
   )
     return false
+  let historyAfterReply = false
   for (let index = atSeq - start - 1; index >= 0; index--) {
     const event = events[index]!
     if (event.type === 'turn/start') break
-    if (event.type !== 'assistant/message') continue
+    if (event.type !== 'assistant/message') {
+      historyAfterReply ||= isSemanticSessionEvent(event)
+      continue
+    }
+    // A stop while streaming persists partial text with no replay marker.
+    // Only look through that partial reply for an owned cut in this turn.
+    const messageSource = event.data.message?.source
+    if (event.data.interrupted && messageSource?.provider === binding.provider && messageSource.replayState == null) {
+      historyAfterReply = true
+      continue
+    }
     const payload = acpReplayPayloadOf(event)
     if (!payload || !forkReplayOwnsBinding(payload, sessionId, binding)) return false
+    // DSH cuts at turn/end. Later steering or tool events in that prefix
+    // clear this marker when the child inherits the session history.
+    if (historyAfterReply) return liveUnsupported(sessionId, source, binding) || 'historical-position'
     const head = events.findLast((item) => item.type === 'turn/start' || item.type === 'turn/end')?.seq === atSeq
     if (head)
       return (
@@ -183,7 +198,7 @@ export function assertNativeForkSeed(source: SessionLogSnapshot, child: SessionL
     source.session.id === child.session.id ||
     !child.session.isSeeded ||
     child.session.parentSession !== undefined ||
-    child.session.origin === 'subagent' ||
+    child.session.origin !== undefined ||
     child.inheritedEventCount !== atSeq + 1 ||
     source.events[atSeq]?.seq !== atSeq
   )
@@ -191,14 +206,16 @@ export function assertNativeForkSeed(source: SessionLogSnapshot, child: SessionL
   const expected = buildForkSeed(source.events, SessionSeq(atSeq))
   if (!isDeepStrictEqual(child.events.slice(0, expected.length), expected))
     throw new AcpNativeForkError('invalid-seed', 'ACP fork history differs from the selected source prefix')
-  // Native creation and increasedForkTitle may append these metadata events.
-  // Any other child-owned activity needs its own admission, not retrospective adoption.
-  if (
-    child.events
-      .slice(expected.length)
-      .some((event) => event.type !== 'model/selection' && event.type !== 'session/title')
-  )
+  // A fresh root can initialize Team mode once, immediately after session/end-seed.
+  for (let index = expected.length; index < child.events.length; index++) {
+    const event = child.events[index]!
+    if (event.seq === index) {
+      if (event.type === 'model/selection' || event.type === 'session/title') continue
+      if (index === expected.length && event.type === 'team/mode' && isDeepStrictEqual(event.data, { enabled: true }))
+        continue
+    }
     throw new AcpNativeForkError('child-changed', 'ACP fork child already has non-inherited activity')
+  }
 }
 
 /** Bind an already-created native child without replacing Session creation or titles. */

@@ -296,14 +296,15 @@ describe('依赖面守卫（宿主模块实例一致性 纪律）', () => {
       devDependencies?: Record<string, string>
       peerDependenciesMeta?: Record<string, { optional?: boolean }>
     }
+    const dshVersion = pkg.engines.dsh.replace(/^\^/, '')
     const names = ['@deepseek-ai/dsh-subprocess', '@deepseek-ai/dsh-subprocess-local']
     for (const name of names) {
       expect(pkg.dependencies?.[name]).toBeUndefined()
       const version = pkg.devDependencies?.[name]
-      expect(version).toBe(pkg.engines.dsh)
+      expect(version).toBe(dshVersion)
     }
     expect(pkg.peerDependencies?.['@deepseek-ai/dsh-subprocess']).toBeUndefined()
-    expect(pkg.peerDependencies?.['@deepseek-ai/dsh-subprocess-local']).toBe(pkg.engines.dsh)
+    expect(pkg.peerDependencies?.['@deepseek-ai/dsh-subprocess-local']).toBe(dshVersion)
     expect(pkg.peerDependenciesMeta?.['@deepseek-ai/dsh-subprocess-local']?.optional).toBe(true)
     expect(
       JSON.parse(fs.readFileSync(path.join(PKG_ROOT, 'package.json'), 'utf8')).scripts['verify:dev-install'],

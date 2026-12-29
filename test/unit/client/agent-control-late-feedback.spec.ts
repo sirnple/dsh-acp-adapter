@@ -19,6 +19,7 @@ const runtime = vi.hoisted(() => ({
   managed: false,
   withdrawn: false,
   initialReadFails: false,
+  initialReadEmpty: false,
   beforeFirstTurn: false,
   cold: false,
   withNativeCommands: false,
@@ -158,6 +159,7 @@ vi.mock('../../../src/client/data/agent-session-stream.ts', () => ({
       runtime.streamEvents.push(`agent:start:${sessionId}`)
       runtime.agentReadFailed = failed
       if (runtime.initialReadFails) return failed()
+      if (runtime.initialReadEmpty) return changed(null)
       const snapshot = agentSnapshot(sessionId)
       changed(
         !runtime.beforeFirstTurn
@@ -259,8 +261,7 @@ function setup(beforeFirstTurn = false) {
     nativeStopLabel: () => 'Stop',
     useRouteOwnership: (select: (value: AcpOwnedRoutesView) => unknown) =>
       select({ providers: ['acp-codex'], historicalProviders: [] }),
-    getDefaultSelection: async () => ({ provider: 'acp-codex', model: 'a' }),
-    watchDefaultProvider: () => () => {},
+    defaults: { getSnapshot: () => ({ provider: 'acp-codex', model: 'a' }), subscribe: () => () => {} },
     feedback,
   } as unknown as Props & PropsRuntime<'conversation.input.permission'>
   return {
@@ -294,9 +295,19 @@ beforeEach(() => {
   runtime.initialReadFails = false
   runtime.withNativeCommands = false
   runtime.contextUsage = null
+  runtime.initialReadEmpty = false
 })
 afterEach(() => {
   for (const cleanup of runtime.cleanups.values()) cleanup()
+})
+
+it('reserves a non-interactive menu only until the stream confirms there are no controls', () => {
+  runtime.initialReadEmpty = true
+  const { props } = setup()
+  expect(AcpAgentControl(props)).toMatchObject({ type: 'span', props: { 'aria-hidden': true } })
+  for (const effect of runtime.effects.splice(0)) effect()
+  runtime.cursor = 0
+  expect(AcpAgentControl(props)).toBeNull()
 })
 
 it('allows a cold mode choice but locks it after a stream failure', async () => {
@@ -591,12 +602,9 @@ it('AgentSessionMenu ignores the deprecated nativeCommands prop and renders no A
   expect(native.footer).toEqual([{ type: 'label', id: 'stale', text: english('agentStateStale') }])
   const triggerChildren = (
     (native.anchor.props.children as { props: { children: unknown[] } }).props.children as (
-      | { type: unknown; props: Record<string, unknown> }
-      | undefined
+      { type: unknown; props: Record<string, unknown> } | undefined
     )[]
-  ).filter(
-    (child): child is { type: unknown; props: Record<string, unknown> } => child !== undefined,
-  )
+  ).filter((child): child is { type: unknown; props: Record<string, unknown> } => child !== undefined)
   const triggerIconSlot = triggerChildren[0] as {
     type: unknown
     props: { children?: unknown[] }

@@ -13,13 +13,8 @@ const stockCalls = vi.hoisted(
 )
 vi.mock('react', async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  useMemo: (create: () => unknown) => create(),
   useLayoutEffect: (effect: () => void) => effect(),
   useSyncExternalStore: (_subscribe: unknown, read: () => unknown) => read(),
-}))
-vi.mock('../../../src/client/ui/composer-provider.ts', async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  useComposerDefault: () => testState.fallback,
 }))
 vi.mock('../../../src/client/ui/native-tool-renderer.ts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../src/client/ui/native-tool-renderer.ts')>()
@@ -39,7 +34,11 @@ vi.mock('../../../src/client/ui/native-tool-renderer.ts', async (importOriginal)
 
 describe('DSH permission controls follow each composer’s selected model', () => {
   const Native = () => null
-  const defaults = { getDefaultProvider: async () => undefined, watchDefaultProvider: () => () => {} }
+  const defaults = {
+    getSnapshot: () =>
+      typeof testState.fallback === 'string' ? { provider: testState.fallback, model: 'm' } : testState.fallback,
+    subscribe: () => () => {},
+  }
   const fixture = async (providers?: readonly string[]) => {
     const routes = new ManagedAcpRouteCatalog(async () => providers && { providers, historicalProviders: [] })
     if (providers) await routes.refresh()

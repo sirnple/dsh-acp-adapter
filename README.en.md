@@ -5,9 +5,9 @@
 <h1 align="center">DSH ACP Adapter</h1>
 
 <p align="center">
-  <a href="https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.5"><img alt="DSH 0.3.0-rc.5" src="https://img.shields.io/badge/DSH-0.3.0--rc.5-4263EB"></a>
+  <a href="https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-rc.2"><img alt="DSH 0.4.0-rc.2" src="https://img.shields.io/badge/DSH-0.4.0--rc.2-4263EB"></a>
   <a href="https://www.npmjs.com/package/@sirnple/dsh-acp-adapter?activeTab=versions"><img alt="npm next" src="https://img.shields.io/npm/v/%40sirnple%2Fdsh-acp-adapter/next?label=npm%20next"></a>
-  <a href="https://github.com/sirnple/dsh-acp-adapter/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/sirnple/dsh-acp-adapter/actions/workflows/ci.yml/badge.svg?branch=0.3.0-alpha&amp;event=push"></a>
+  <a href="https://github.com/sirnple/dsh-acp-adapter/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/sirnple/dsh-acp-adapter/actions/workflows/ci.yml/badge.svg?branch=0.4.0-alpha&amp;event=push"></a>
 </p>
 
 [中文](README.md) · [Install and update](#install-and-update) · [Connect an Agent](#connect-an-agent) · [Troubleshooting](docs/native-reuse.en.md#troubleshooting-and-feedback)
@@ -20,22 +20,28 @@ Choose Devin, Codex, Claude Agent, OpenCode, Antigravity or CodeBuddy in the **D
 
 ## Install and update
 
+> [Back up your profile before starting DSH 0.4](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-rc.1/docs/upgrade-guide/v0.4.0-alpha.1/workspace-environment/guide.md). Older versions cannot read migrated workspaces or new environment events.
+
 **First install** Check your DSH version in About. Open **Plugins → Add plugin**, paste the matching package spec, select **Install** and enable the adapter.
 
 | DSH        | Paste into “Package name or address”              |
 | ---------- | ------------------------------------------------- |
-| 0.3.0-rc.5 | `@sirnple/dsh-acp-adapter@0.3.0-rc.5.2-sirnple.7` |
+| 0.4.0-rc.2 | `@sirnple/dsh-acp-adapter@0.4.0-rc.2.1-sirnple.1` |
 
-> This repository is the `sirnple` fork and publishes to the `@sirnple` npm scope. Pin the complete version compatible with your installed DSH release.
+> This repository is the `sirnple` fork and publishes to the `@sirnple` npm scope. `engines.dsh` is `^0.4.0-rc.2` (compatible with the `0.4.x` line).
 
-**Updating an npm install** Go to **Plugins → Installed → ACP adapter → Versions** and select **Check again**. Expand the list, enable **Show prereleases**, then select **Update** beside the compatible version and confirm. The version list is unavailable for local packages and Git installs.
+**Updating an npm install**
 
-> You can expand the list to check for RCs even if DSH shows no recommended update. Omitting the version installs npm’s `latest`, which may be incompatible with your host. [Other versions](https://github.com/sirnple/dsh-acp-adapter/releases) · [Migrate older profiles](docs/agent-compatibility.en.md#legacy-profiles-and-migration)
+1. Go to **Plugins → Installed → ACP adapter**. Find **Version information** in the right sidebar or open the tab of the same name on narrow screens. DSH 0.3 calls it **Versions**.
+2. Select **Check again**. You can expand the list even if DSH says “No newer version to install directly.” **Show prereleases** appears only when the results include a newer prerelease. Select it to see Alpha and RC versions.
+3. Use the table above to find the version that matches your DSH installation. Select **Update** next to it and confirm.
+
+> Local packages and Git installs have no version list. Omitting the version during installation selects npm’s `latest`, which may be incompatible with your host. [Other versions](https://github.com/sirnple/dsh-acp-adapter/releases) · [Migrate older profiles](docs/agent-compatibility.en.md#legacy-profiles-and-migration)
 
 ## Connect an Agent
 
 1. [Install the Agent CLI and sign in](docs/agent-compatibility.en.md#launch-and-sign-in) on the computer running DSH.
-2. Open **Plugins → ACP adapter → Add Agent**. Search by name or command, select the Agent, save and wait for the connection check.
+2. Open **Plugins → ACP adapter → Settings → Add Agent**. In DSH 0.3, add the Agent directly in plugin details. Search by name or command, select the Agent, save and wait for the connection check.
 3. Open the model menu at the bottom right of a new conversation. Choose an Agent by its icon and name. If the connected Agent lists no models, use **Agent current configuration**.
 
 ![Six Agents, connection status and the Add Agent button in plugin details](docs/images/agents-en.png)

@@ -1,5 +1,6 @@
 import { RequestError } from '@agentclientprotocol/sdk/unstable'
 import { describe, expect, it } from 'vitest'
+import { codexGuardianDenial, codexUsageRetryClock } from '../../../src/agents/codex.ts'
 import {
   classifyRequestError,
   codeBuddyRefusalFailure,
@@ -114,6 +115,122 @@ describe('structured ACP provider failures', () => {
     expect(requestFailureMessage(placeholder, 'ACP_PROTOCOL_ERROR', false, { peer })).toBe('The model is offline.')
   })
 
+  it('reads current Codex same-day clocks from complete notices without returning links or reviewer text', () => {
+    const peer = '@agentclientprotocol/codex-acp'
+    const review = (text: string) => {
+      const ids = { threadId: 'a', turnId: 'b', reviewId: 'c' }
+      return codexGuardianDenial('a', {
+        kind: 'think',
+        callId: 'guardian_assessment:c',
+        rawInput: { ...ids, review: { status: 'inProgress' } },
+        rawOutput: { ...ids, review: { status: 'denied', rationale: 'Automatic approval review failed: ' + text } },
+      })
+    }
+    const prefix = 'You’ve hit your usage limit. '
+    for (const suffix of [
+      'Try again at 3:09 PM.',
+      'To get more access now, send a request to your admin or try again at 3:09 PM.',
+      'Visit https://chatgpt.com/settings/usage to purchase more credits or try again at 3:09 PM.',
+      'Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at 3:09 PM.',
+      'Upgrade to Plus to continue using Codex (https://chatgpt.com/explore/plus), or try again at 3:09 PM.',
+    ]) {
+      const notice = prefix + suffix
+      expect(review(notice)).toEqual({ turnId: 'b', limit: true, retryAt: '3:09 PM' })
+      expect(codexUsageRetryClock(notice + '\n\n')).toBe('3:09 PM')
+      const message = requestFailureMessage(new RequestError(-32003, notice), 'ACP_RESOURCE_EXHAUSTED', true, { peer })
+      expect(message).toContain('Codex 额度已用完。请在 3:09 PM 重试。')
+      expect(message).not.toMatch(/Upgrade|URL|credits|usage limit/)
+    }
+    for (const suffix of [
+      'Try again at 23:09 PM.',
+      'Try again at 3:09 PM. private',
+      'Visit https://example.org/settings/usage to purchase more credits or try again at 3:09 PM.',
+    ]) {
+      expect(review(prefix + suffix)?.retryAt).toBeUndefined()
+      expect(codexUsageRetryClock(prefix + suffix)).toBeUndefined()
+    }
+    expect(review('Quoted: ' + prefix + 'Try again at 3:09 PM.')?.limit).toBe(false)
+  })
+
+  it('keeps Codex spend caps, shared funds and named limits separate without publishing a private label', () => {
+    const peer = '@agentclientprotocol/codex-acp'
+    const show = (text: string) =>
+      requestFailureMessage(new RequestError(-32003, text), 'ACP_RESOURCE_EXHAUSTED', true, { peer })
+    expect(show('Your API key has reached its spend limit.')).toContain('API 密钥的支出')
+    expect(show('Your API organization has reached its spend limit.')).toContain('组织的支出')
+    expect(show('Your API project has reached its spend limit.')).toContain('项目的支出')
+    expect(
+      show('Your workspace is out of credits. Ask your workspace owner to refill in order to continue.'),
+    ).toContain('工作区余额')
+    expect(
+      show(
+        'You hit your spend cap set by the owner of your workspace. Ask an owner to increase your spend cap to continue.',
+      ),
+    ).toContain('工作区设置的支出上限')
+    const named = show(
+      'You’ve hit your usage limit for private-pool. Switch to another model now, or try again at 3:09 PM.',
+    )
+    expect(named).toContain('切换模型')
+    expect(named).toContain('3:09 PM')
+    expect(named).not.toContain('private-pool')
+  })
+
+  it('keeps a named Codex limit private in both native and internal errors, including sibling details', () => {
+    const peer = '@agentclientprotocol/codex-acp'
+    const named = "You've hit your usage limit for private-pool. Switch to another model now, or try again at 3:09 PM."
+    for (const error of [
+      new RequestError(-32003, ' ' + named),
+      new RequestError(-32003, ' Internal error: ' + named),
+      new RequestError(-32003, 'Quota exceeded: ' + named),
+      new RequestError(-32003, 'Usage limit reached. ' + named),
+      RequestError.internalError({ codexErrorInfo: 'usageLimitExceeded', message: named }),
+      RequestError.internalError({ codexErrorInfo: 'usageLimitExceeded', additionalDetails: named }),
+      RequestError.internalError({
+        codexErrorInfo: 'usageLimitExceeded',
+        message: "You've hit your usage limit for private-pool.",
+        additionalDetails: 'Try again at 3:09 PM.',
+      }),
+    ]) {
+      for (const zh of [true, false]) {
+        const message = requestFailureMessage(error, 'ACP_RESOURCE_EXHAUSTED', zh, { peer })
+        expect(message).not.toContain('private-pool')
+        expect(message).toContain('3:09 PM')
+      }
+    }
+  })
+
+  it('keeps Codex rate limits distinct from quota failures and exposes only a validated retry time', () => {
+    const peer = '@agentclientprotocol/codex-acp'
+    const prefix = 'You’ve hit your usage limit for private-pool.'
+    const named = prefix + ' Switch to another model now, or try again at 3:09 PM.'
+    for (const error of [
+      new RequestError(429, named),
+      RequestError.internalError({ codexErrorInfo: 'rateLimitExceeded', message: named }),
+      RequestError.internalError({ httpStatusCode: 429, additionalDetails: named }),
+      RequestError.internalError({ status: 429, message: prefix, additionalDetails: 'Try again at 3:09 PM.' }),
+    ]) {
+      expect(classifyRequestError(error, peer)).toBe('ACP_RATE_LIMITED')
+      expect(requestFailureMessage(error, 'ACP_RATE_LIMITED', true, { peer })).toBe('请求过于频繁。请在 3:09 PM 重试。')
+      expect(requestFailureMessage(error, 'ACP_RATE_LIMITED', false, { peer })).toBe(
+        'The Agent reached a rate limit. Try again at 3:09 PM.',
+      )
+    }
+    for (const zh of [true, false]) {
+      for (const unclear of [
+        new RequestError(429, named + ' private-note'),
+        RequestError.internalError({ status: 429, message: named, additionalDetails: 'Try again at 18:42.' }),
+      ]) {
+        expect(requestFailureMessage(unclear, 'ACP_RATE_LIMITED', zh, { peer })).toBe(
+          zh ? '请求过于频繁。请稍后重试。' : 'The Agent reached a rate limit. Try again later.',
+        )
+      }
+      const delayed = RequestError.internalError({ status: 429, retryAfterMs: 30000, message: named })
+      expect(requestFailureMessage(delayed, 'ACP_RATE_LIMITED', zh, { peer })).toBe(
+        zh ? '请求过于频繁。请在 30 秒后重试。' : 'The Agent reached a rate limit. Retry in 30 s.',
+      )
+    }
+  })
+
   it('uses a confirmed Codex window, never a slot name, for the affected limit', () => {
     const peer = '@agentclientprotocol/codex-acp'
     const error = new RequestError(-32003, 'Quota exceeded', {
@@ -147,6 +264,77 @@ describe('structured ACP provider failures', () => {
     }
   })
 
+  it('keeps Codex provider connection failures separate from a lost ACP session and prior review failures', () => {
+    const peer = '@agentclientprotocol/codex-acp'
+    for (const name of [
+      'httpConnectionFailed',
+      'responseStreamConnectionFailed',
+      'responseStreamDisconnected',
+      'responseTooManyFailedAttempts',
+    ]) {
+      const failure = (httpStatusCode: number | null) =>
+        RequestError.internalError({
+          message: 'Codex turn failed.',
+          codexErrorInfo: { [name]: { httpStatusCode } },
+        })
+      const error = failure(null)
+      expect(classifyRequestError(error, peer)).toBe('ACP_UPSTREAM_ERROR')
+      expect(classifyRequestError(error, 'other')).toBeUndefined()
+      expect(classifyRequestError(failure(401), peer)).toBe('auth_required')
+      expect(classifyRequestError(failure(429), peer)).toBe('ACP_RATE_LIMITED')
+      expect(classifyRequestError(failure(503), peer)).toBe('ACP_UPSTREAM_ERROR')
+      const message = requestFailureMessage(error, 'ACP_UPSTREAM_ERROR', true, { peer })
+      expect(message).toContain('Codex 与模型服务的连接')
+      expect(message).not.toMatch(/审批|额度|Codex turn failed/)
+    }
+    for (const codexErrorInfo of [
+      { httpConnectionFailed: {} },
+      { httpConnectionFailed: { httpStatusCode: 'unknown' } },
+      { httpConnectionFailed: { httpStatusCode: null }, unrelated: {} },
+      { unrelated: { httpStatusCode: null } },
+      'unknownCause',
+    ]) {
+      const error = RequestError.internalError({ codexErrorInfo, message: 'Codex turn failed.' })
+      expect(classifyRequestError(error, peer)).toBeUndefined()
+      expect(
+        requestFailureMessage(error, 'ACP_PROTOCOL_ERROR', true, { peer, internalFallback: () => '额度已用完' }),
+      ).not.toContain('额度')
+    }
+  })
+
+  it.each([
+    ['cyberPolicy', '模型服务的安全策略', 'safety policy'],
+    ['misalignmentPolicyViolation', '模型服务的安全策略', 'safety policy'],
+    ['badRequest', '请求无效', 'invalid'],
+    ['sandboxError', '沙箱', 'sandbox'],
+    ['threadRollbackFailed', '回退', 'roll back'],
+    ['flexUnavailable', 'Flex', 'Flex'],
+  ])('explains the final Codex %s failure instead of attributing it to earlier reviews', (codexErrorInfo, zh, en) => {
+    const error = RequestError.internalError({ message: 'Codex turn failed.', codexErrorInfo, details: 'private' })
+    const peer = '@agentclientprotocol/codex-acp'
+    const internalFallback = () => 'review quota'
+    const code = classifyRequestError(error, peer) ?? 'ACP_PROTOCOL_ERROR'
+    for (const chinese of [true, false]) {
+      const message = requestFailureMessage(error, code, chinese, { peer, internalFallback })
+      expect(message).toContain(chinese ? zh : en)
+      expect(message).not.toMatch(/private|review quota|Codex turn failed/)
+    }
+    expect(classifyRequestError(error, 'other')).toBeUndefined()
+    expect(requestFailureMessage(error, 'ACP_PROTOCOL_ERROR', true, { peer: 'other' })).not.toContain(zh)
+  })
+
+  it('preserves actionable Codex details when the final cause is known', () => {
+    const error = RequestError.internalError({
+      message: 'Codex turn failed.',
+      codexErrorInfo: 'badRequest',
+      additionalDetails: 'Choose a supported image format.',
+    })
+    const message = requestFailureMessage(error, 'ACP_PROTOCOL_ERROR', false, {
+      peer: '@agentclientprotocol/codex-acp',
+    })
+    expect(message).toContain('Choose a supported image format.')
+  })
+
   it('keeps Claude reset times tied to the matching meter and separates rejected and transient limits', () => {
     const peer = '@agentclientprotocol/claude-agent-acp'
     const error = new RequestError(-32003, 'Quota exceeded', {
@@ -175,6 +363,35 @@ describe('structured ACP provider failures', () => {
     )
   })
 
+  it('keeps Claude rate limit metadata out of service and billing failures', () => {
+    const peer = '@agentclientprotocol/claude-agent-acp'
+    const rateLimit = { status: 'rejected', rateLimitType: 'five_hour', resetsAt: 1893981600 }
+    for (const metadata of [{ rateLimit }, { resetsAt: rateLimit.resetsAt }]) {
+      const busy = RequestError.internalError({ errorKind: 'overloaded', ...metadata, retryAfterMs: 30000 })
+      expect(requestFailureMessage(busy, 'ACP_UPSTREAM_ERROR', false, { peer })).toBe(
+        'The model service is temporarily unavailable. Retry in 30 s.',
+      )
+      const billing = RequestError.internalError({ errorKind: 'billing_error', ...metadata })
+      expect(requestFailureMessage(billing, 'ACP_RESOURCE_EXHAUSTED', true, { peer })).toBe(
+        'Claude 计费异常，请检查账户余额和账单。',
+      )
+    }
+  })
+
+  it('rejects invalid reset clocks and keeps the next instruction separate in English', () => {
+    const peer = '@agentclientprotocol/claude-agent-acp'
+    for (const resetsAt of [null, '2030-02-31T00:00:00Z', '2030-02-01T24:00:00Z']) {
+      const error = new RequestError(-32003, 'Quota exceeded', {
+        errorKind: 'rate_limit',
+        meterId: 'five_hour',
+        resetsAt,
+      })
+      expect(requestFailureMessage(error, 'ACP_RESOURCE_EXHAUSTED', false, { peer })).toBe(
+        'You’ve reached your 5-hour Claude usage limit. Check your account usage.',
+      )
+    }
+  })
+
   it('distinguishes a model-specific Claude weekly limit from plan usage and extra spend', () => {
     const peer = '@agentclientprotocol/claude-agent-acp'
     const message = (poolId: string, meterId = 'seven_day') =>
@@ -197,6 +414,9 @@ describe('structured ACP provider failures', () => {
     ['verification_required', '验证组织'],
     ['cloud_credential_error', '云服务凭据'],
     ['authentication_failed', '访问权限'],
+    ['oauth_org_not_allowed', '组织'],
+    ['invalid_request', '请求无效'],
+    ['max_output_tokens', '输出长度'],
   ])('keeps Claude %s out of forced sign-in', (errorKind, hint) => {
     const peer = '@agentclientprotocol/claude-agent-acp'
     const error = RequestError.internalError({ errorKind, status: 403 })
@@ -219,6 +439,19 @@ describe('structured ACP provider failures', () => {
     expect(classifyRequestError(error(30, { errorKind: 'other' }), 'affogato')).toBeUndefined()
     expect(requestFailureMessage(error(30), 'ACP_RESOURCE_EXHAUSTED', true)).toBe('可用额度已用完。请在 30 秒后重试。')
     expect(requestFailureMessage(error(90000), 'ACP_RESOURCE_EXHAUSTED', true)).not.toContain('秒')
+  })
+
+  it('recognizes the OpenCode 2.6.7 quota code only for a session quota and ignores HTTP backoff', () => {
+    const peer = 'OpenCode'
+    const data = { service: 'session', errorName: 'provider.quota', status: 429, retryAfterMs: 15000 }
+    const error = new RequestError(-32003, 'You exceeded your current quota', data)
+    expect(classifyRequestError(error, peer)).toBe('resource-exhausted')
+    expect(requestFailureMessage(error, 'ACP_RESOURCE_EXHAUSTED', true, { peer })).toBe(
+      '模型服务的额度已用完，请检查账户用量。',
+    )
+    expect(classifyRequestError(error, 'other')).toBeUndefined()
+    for (const change of [{ service: 'plugin' }, { errorName: 'provider.rate-limit' }])
+      expect(classifyRequestError(new RequestError(-32003, 'Limit', { ...data, ...change }), peer)).toBeUndefined()
   })
 
   it('gives different advice for an OpenCode 429 depending on what would unblock the user', () => {
@@ -281,6 +514,139 @@ describe('structured ACP provider failures', () => {
     expect(
       classifyRequestError(RequestError.internalError({ category: 'custom_model_config', statusCode: 401 }), peer),
     ).toBeUndefined()
+  })
+
+  it.each([
+    '@agentclientprotocol/codex-acp',
+    '@agentclientprotocol/claude-agent-acp',
+    'affogato',
+    'OpenCode',
+    'Antigravity ACP Server',
+    'codebuddy-code',
+  ])('keeps retry details after a redacted field for %s in both locales', (peer) => {
+    const error = RequestError.internalError({
+      status: 429,
+      message: 'Limit reached. token=private',
+      additionalDetails: '请在20:30重试。',
+    })
+    expect(requestFailureMessage(error, 'ACP_RATE_LIMITED', true, { peer })).toBe(
+      '请求过于频繁。Limit reached. token=<redacted> 请在20:30重试。',
+    )
+    expect(requestFailureMessage(error, 'ACP_RATE_LIMITED', false, { peer })).toBe(
+      'The Agent reached a rate limit. Limit reached. token=<redacted> 请在20:30重试。',
+    )
+  })
+
+  it('masks each credential independently when provider fields become separate words', () => {
+    for (const key of ['AccessKey', 'access_key', 'authKey', '_token', '0_api_key']) {
+      const error = RequestError.internalError({
+        message: 'token=first',
+        additionalDetails: `${key}=second Retry at 20:30.`,
+      })
+      for (const zh of [true, false]) {
+        expect(requestFailureMessage(error, 'ACP_PROTOCOL_ERROR', zh)).toBe(
+          `token=<redacted> ${key}=<redacted> Retry at 20:30.`,
+        )
+      }
+    }
+  })
+
+  it('keeps independent details separate without inserting spaces after Chinese punctuation', () => {
+    const error = RequestError.internalError({
+      category: 'internal',
+      message: '服务繁忙。',
+      additionalDetails: 'Retry later. secret=private',
+      details: 'Try another region.',
+    })
+    const peer = 'codebuddy-code'
+    expect(requestFailureMessage(error, 'ACP_PROTOCOL_ERROR', true, { peer })).toBe(
+      '服务繁忙。Retry later. secret=<redacted> Try another region.',
+    )
+    expect(requestFailureMessage(error, 'ACP_PROTOCOL_ERROR', false, { peer })).toBe(
+      '服务繁忙。 Retry later. secret=<redacted> Try another region.',
+    )
+  })
+
+  it('preserves Codex budget advice after a redacted provider detail', () => {
+    const error = RequestError.internalError({
+      codexErrorInfo: 'sessionBudgetExceeded',
+      message: 'Account token=private',
+      additionalDetails: 'Check the session budget.',
+    })
+    const peer = '@agentclientprotocol/codex-acp'
+    expect(requestFailureMessage(error, 'ACP_RESOURCE_EXHAUSTED', true, { peer })).toBe(
+      '本次会话的预算已用完。请检查会话预算。Account token=<redacted> Check the session budget.',
+    )
+  })
+
+  it('drops credential headers and incomplete assignments without losing a separate instruction', () => {
+    for (const message of [
+      'X-Session-Token: private',
+      'auth-key=private',
+      'access_tokens: 1024',
+      'Input tokens: 1024private',
+      'Remaining tokens: 123.456',
+      'Remaining tokens: 123. access_tokens: private',
+      'Password: private value',
+      'Failed. token: private value',
+      'access_token=',
+      'Authorization: Bearer private',
+    ]) {
+      const error = RequestError.internalError({ message, additionalDetails: 'Retry later.' })
+      for (const zh of [true, false])
+        expect(requestFailureMessage(error, 'ACP_PROTOCOL_ERROR', zh)).toBe('Retry later.')
+    }
+  })
+
+  it.each([
+    'token=[private]',
+    'api_key={private}',
+    'access_key=first,private',
+    'passwd=first\\ private',
+    'client_secret=`first private`',
+    'tool "--access-key" "private value"',
+    'session_key=private',
+    'signingKey=private',
+    'storageAccountKey=private',
+    'subscription_key=private',
+    'client_key=private',
+    'AWS_SECRET_ACCESS_KEY=private',
+  ])('withholds compound or unrecognized key material in %s without dropping the next retry instruction', (message) => {
+    const error = RequestError.internalError({ status: 429, message, additionalDetails: 'Retry at 20:30.' })
+    for (const zh of [true, false]) {
+      const display = requestFailureMessage(error, 'ACP_RATE_LIMITED', zh)
+      expect(display).not.toContain('private')
+      expect(display).toContain('Retry at 20:30.')
+    }
+  })
+
+  it.each([
+    ['Input tokens: 1024', '1024 input tokens'],
+    ['input_tokens: 1024', '1024 input tokens'],
+    ['cache_read_tokens: 0. Retry later.', '0 cache read tokens. Retry later.'],
+    ['InputTokens: 1', '1 input token'],
+    ['fileKey=identifier', 'fileKey=identifier'],
+    ['inputTokens=2, outputTokens=1', 'inputTokens=2, outputTokens=1'],
+    ['Token limit: 1200', 'Token limit: 1200'],
+    ['Remaining tokens: 0. Retry at 20:30', '0 remaining tokens. Retry at 20:30'],
+    ['Output tokens: 20. token=private', '20 output tokens. token=<redacted>'],
+  ])('preserves safe token counts and still redacts the rest of %s', (message, expected) => {
+    const error = RequestError.internalError({ message })
+    for (const zh of [true, false]) expect(requestFailureMessage(error, 'ACP_PROTOCOL_ERROR', zh)).toBe(expected)
+  })
+
+  it('keeps the CodeBuddy refusal notice separate from the last redacted assignment', () => {
+    const error = RequestError.internalError({ category: 'internal', details: 'Busy. token=private' })
+    const response = {
+      stopReason: 'refusal' as const,
+      _meta: { 'codebuddy.ai/errorMessage': JSON.stringify(error.toErrorResponse()) },
+    }
+    expect(codeBuddyRefusalFailure(response, true)?.message).toBe(
+      'Busy. token=<redacted> 继续对话时，Agent 会跳过本轮内容。',
+    )
+    expect(codeBuddyRefusalFailure(response, false)?.message).toBe(
+      'Busy. token=<redacted> The Agent will skip this turn when you continue.',
+    )
   })
 
   it('redacts before bounding, deduplicates and ignores opaque error data', () => {
