@@ -971,8 +971,6 @@ export class AcpSessionRuntime {
         throw new AcpForkPreDispatchError('ACP_FORK_PRECONDITION_FAILED')
       if (expected?.agent?.name !== undefined && connection.agentInfo?.name !== expected.agent.name)
         throw new AcpForkPreDispatchError('ACP_FORK_PRECONDITION_FAILED')
-      if (expected?.agent?.version !== undefined && connection.agentInfo?.version !== expected.agent.version)
-        throw new AcpForkPreDispatchError('ACP_FORK_PRECONDITION_FAILED')
       if (!supportsFork(connection.agentCapabilities)) throw new AcpForkPreDispatchError('ACP_FORK_UNSUPPORTED')
       let expectedPrefix: string | undefined
       if (historyForkPoint?.kind === 'codex-message') {

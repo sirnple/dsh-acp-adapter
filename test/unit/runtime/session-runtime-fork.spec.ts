@@ -278,7 +278,7 @@ describe('runtime fork dispatch classification', () => {
     expect(world.calls()).toEqual(['initialize'])
   })
 
-  it.each([{ protocolVersion: 2 }, { agent: { name: 'other-agent' } }, { agent: { version: '2' } }])(
+  it.each([{ protocolVersion: 2 }, { agent: { name: 'other-agent' } }])(
     'rejects a parent identity mismatch %j before intent persistence',
     async (expected) => {
       // A replacement CLI may also lack fork. Its identity takes precedence.
@@ -293,6 +293,24 @@ describe('runtime fork dispatch classification', () => {
       expect(world.calls()).toEqual(['initialize'])
     },
   )
+
+  it('allows forking across an agent CLI version upgrade when agent name and protocol version match', async () => {
+    const world = await fixture({ agent: { name: 'Antigravity ACP Server', version: '1.6.7' } })
+    let intentCalls = 0
+    await expect(
+      world.runtime.fork(
+        'agent-parent',
+        undefined,
+        { protocolVersion: 1, agent: { name: 'Antigravity ACP Server', version: '1.6.4' } },
+        async () => {
+          intentCalls += 1
+        },
+      ),
+    ).resolves.toMatchObject({ sessionId: 'agent-child' })
+    expect(intentCalls).toBe(1)
+    expect(world.calls()).toEqual(['initialize', 'session/fork'])
+    expect(world.runtime.acpSessionId).toBe('agent-child')
+  })
 
   it('wraps an intent failure once, preserving its exact cause and dispatch absence', async () => {
     const world = await fixture()

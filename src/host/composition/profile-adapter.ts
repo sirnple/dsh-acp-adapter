@@ -599,7 +599,6 @@ export class AcpProfileAdapter extends LlmAdapter {
       runtime.acpSessionId === binding.agentSessionId &&
       runtime.protocolVersion === binding.protocolVersion &&
       runtime.agentInfo?.name === binding.agent.name &&
-      runtime.agentInfo?.version === binding.agent.version &&
       capabilities !== undefined &&
       (!supportsFork(capabilities) || (point !== undefined && runtime.isHistoryForkPointAvailable?.(point) === false))
     )

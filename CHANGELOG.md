@@ -4,6 +4,16 @@
 
 This log also covers release candidates. Check [GitHub Releases](https://github.com/sirnple/dsh-acp-adapter/releases) for published installation commands, dates and package checksums.
 
+## 0.4.0-rc.2.1-sirnple.2
+
+### 中文
+
+- 修复官方 ACP CLI 小版本升级后旧会话无法创建分支（Fork）的问题：`session-runtime.ts` 的 `fork()` 与 `profile-adapter.ts` 的实时能力检查不再要求 `agentInfo.version` 与父会话绑定版本逐字一致，与 `restore()` 的 `assertBoundAgent()` 对齐，继续严格校验 `agent.name` 与 `protocolVersion`。例如本机 Antigravity CLI 从 `1.6.4` 升至 `1.6.7` 后，旧会话可直接 Fork，子会话自动记录升级后的版本号。
+
+### English
+
+- Fixed session branching (Fork) failing after an official ACP CLI upgrade: `fork()` in `src/runtime/session/session-runtime.ts` and the live fork-support check in `src/host/composition/profile-adapter.ts` no longer require an exact `agentInfo.version` match with the parent binding, matching `restore()`'s `assertBoundAgent()` while keeping strict `agent.name` and `protocolVersion` checks. Existing sessions (for example Antigravity CLI upgraded from `1.6.4` to `1.6.7`) can now fork directly and bind the upgraded version on the child.
+
 ## 0.4.0-rc.2.1-sirnple.1
 
 ### 中文
