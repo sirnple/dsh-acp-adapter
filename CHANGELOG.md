@@ -4,6 +4,22 @@
 
 This log also covers release candidates. Check [GitHub Releases](https://github.com/sirnple/dsh-acp-adapter/releases) for published installation commands, dates and package checksums.
 
+## 0.4.0-rc.2.1-sirnple.3
+
+### 中文
+
+- 保留外部 Agent 上报的全部权限模式并补齐中英文标题、描述与图标映射；将非权限类扩展配置选项（如 sandbox、multitask）移至右侧原生模型菜单并标记非 DSH 原生来源，左侧权限下拉仅保留权限模式。
+- 扩展 ACP 思考等级选项识别，在标准 `thought_level` / `reasoning_effort` 基础上兼容 `thinking_level`、`reasoning_level`、`thinking_effort`、`reasoning`、`effort`、`thinking` 等选择项（标准项优先），直接对接 DSH 原生思考强度选择。
+- 修复跨后端模型切换（Agent 与普通模型之间）偶发漏弹交接确认框与选型状态被后台目录刷新清除的问题，以及代理包装启动的 CodeBuddy 误判不支持同会话换模的问题。
+- 支持本地包装路径升级后及冷态已持久化父会话的分支（Fork）操作。
+
+### English
+
+- Preserves every permission mode advertised by external Agents with localized titles, descriptions, and icons; moves non-permission ACP config options (such as sandbox and multitask) into the right-side native model menu with non-DSH badges, keeping the left selector strictly for permission modes.
+- Expands ACP thinking-level option classification beyond `thought_level` / `reasoning_effort` to support vendor select aliases (`thinking_level`, `reasoning_level`, `thinking_effort`, `reasoning`, `effort`, `thinking`) with canonical precedence.
+- Fixes missed cross-backend handoff prompts when switching between ACP Agents and ordinary model providers, prevents background catalog refreshes from clearing picker intent, and recognizes proxy-wrapped CodeBuddy launches for in-session model switching.
+- Allows session forking across local wrapper path upgrades and cold persisted parent sessions.
+
 ## 0.4.0-rc.2.1-sirnple.2
 
 ### 中文
