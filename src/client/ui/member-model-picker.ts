@@ -95,6 +95,10 @@ export function installMemberModelPickerGuard(
   readFailed: () => void,
   sources: LabelSources,
   offerAlternative?: (sessionId: SessionId, target: Parameters<ModelSelectInjected['select']>[0]) => boolean,
+  onMainSelect?: (
+    sessionId: SessionId,
+    target: Parameters<ModelSelectInjected['select']>[0],
+  ) => { abort(): void } | void,
 ): void {
   const ModelPicker = createModelPicker(sources)
   composeNativeSlot(
@@ -117,9 +121,19 @@ export function installMemberModelPickerGuard(
       const sessionId = props.sessionId as SessionId
       const native = props as unknown as ModelSelectInjected
       const address = sessions.subagentAddress(sessionId)
-      if (address === undefined && offerAlternative) {
-        const select: ModelSelectInjected['select'] = async (target) =>
-          offerAlternative(sessionId, target) ? { ok: true, value: undefined } : native.select(target)
+      if (address === undefined && (offerAlternative || onMainSelect)) {
+        const select: ModelSelectInjected['select'] = async (target) => {
+          if (offerAlternative?.(sessionId, target)) return { ok: true, value: undefined }
+          const pending = onMainSelect?.(sessionId, target)
+          try {
+            const result = await native.select(target)
+            if (result?.ok !== true) pending?.abort()
+            return result
+          } catch (error) {
+            pending?.abort()
+            throw error
+          }
+        }
         return createElement(ModelPicker, { Native, nativeProps: { ...props, select } })
       }
       if (address?.mode !== 'continuable') return createElement(ModelPicker, { Native, nativeProps: props })

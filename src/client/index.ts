@@ -70,6 +70,8 @@ import {
 } from './ui/AcpExternalSubagentComposer.ts'
 import type { SessionAccessSource } from './ui/session-action-access.ts'
 import { AcpDelegationOption, AcpDelegationPane } from './ui/AcpTeamManagement.ts'
+import { AcpAgentConfigOptionPane, AcpAgentModelOptions, ACP_AGENT_OPTIONS_PANE } from './ui/AcpModelConfigOptions.ts'
+import { createComposerAgentControls, type AcpComposerAgentControls } from './data/stores/composer-agent-controls.ts'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type {} from '@deepseek-ai/dsh-client-ui-subagent/client'
 import { CreatedAgentSessions } from './ui/CreatedAgentSessions.ts'
@@ -234,6 +236,18 @@ async function registerUi(ctx: ClientContext): Promise<void> {
     remote: acpRemote,
   })
   const feedback = new AcpUiFeedback()
+  // One store per session composer. The permission control publishes its single
+  // Agent stream here; the native model menu reads the same live snapshot.
+  const agentControlStores = new Map<SessionId, AcpComposerAgentControls>()
+  const agentControlsFor = (sessionId: SessionId): AcpComposerAgentControls => {
+    let controls = agentControlStores.get(sessionId)
+    if (controls === undefined) {
+      controls = createComposerAgentControls()
+      agentControlStores.set(sessionId, controls)
+    }
+    return controls
+  }
+  ctx.effect(() => () => agentControlStores.clear(), 'dsh-acp: shared composer agent controls')
   const sessionTitle = (id: string) => {
     const summary = sessions.list.getSnapshot().byId[id as SessionId]
     return summary?.title ?? summary?.displayTitle ?? null
@@ -467,6 +481,10 @@ async function registerUi(ctx: ClientContext): Promise<void> {
       else coordinator.offerForRemovedAgent(id, provider, target)
       return true
     },
+    (id, target) => {
+      coordinator.recordPickerChoice(id, target)
+      return { abort: () => coordinator.clearPickerChoice(id, target) }
+    },
   )
   installNativeToolRenderer(ctx)
   installAcpApprovalDetailSlot(ctx)
@@ -500,6 +518,45 @@ async function registerUi(ctx: ClientContext): Promise<void> {
   )
   // Only display and default selection share the native directory. Actions revalidate at dispatch.
   const { connect, defaults, modelCatalog } = createComposerCatalog()
+  const agentOptionsOwner = new AbortController()
+  ctx.effect(() => () => agentOptionsOwner.abort(), 'dsh-acp: native model menu agent options')
+  ctx.slots.inject('conversation.input.model.options', () =>
+    ctx.slots.register(
+      {
+        name: 'conversation.input.model.options',
+        id: 'acp-agent-options',
+        locale: 'acpActivity',
+        inject: (sessionId) => ({
+          agentControls: agentControlsFor(sessionId),
+          remote: acpRemote,
+          sessionAccessSource,
+          feedback,
+          defaults,
+          hooks: { agentSettings: settingsScope },
+        }),
+      },
+      AcpAgentModelOptions,
+    ),
+  )
+  ctx.slots.inject('conversation.input.model.pane', () =>
+    ctx.slots.register(
+      {
+        name: 'conversation.input.model.pane',
+        key: ACP_AGENT_OPTIONS_PANE,
+        locale: 'acpActivity',
+        inject: (sessionId) => ({
+          agentControls: agentControlsFor(sessionId),
+          remote: acpRemote,
+          sessionAccessSource,
+          feedback,
+          defaults,
+          hooks: { agentSettings: settingsScope },
+          ownerSignal: agentOptionsOwner.signal,
+        }),
+      },
+      AcpAgentConfigOptionPane,
+    ),
+  )
   const transitionModelLabels = {
     modelCatalog,
     profileName: (provider: string) => {
@@ -961,6 +1018,7 @@ async function registerUi(ctx: ClientContext): Promise<void> {
       nativeStopLabel,
       feedback,
       defaults,
+      agentControlsFor,
     }),
   )
 }

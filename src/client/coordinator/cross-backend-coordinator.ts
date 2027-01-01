@@ -82,6 +82,17 @@ function sameSelection(
   )
 }
 
+/** A picker choice and the committed selection may differ only in reasoning effort. */
+function samePickedTarget(
+  left: CrossBackendModelSelection | null | undefined,
+  right: CrossBackendModelSelection | null | undefined,
+): boolean {
+  return (
+    sameSelection(left, right) ||
+    (left != null && right != null && left.provider === right.provider && left.model === right.model)
+  )
+}
+
 /** Pure observation decision, independent of React and side effects. */
 export function shouldConfirmBackendTransition(
   input: {
@@ -202,6 +213,19 @@ export class CrossBackendCoordinator {
     return () => this.dispose()
   }
 
+  /** Record a choice made through the local stock picker before its selection lands. */
+  recordPickerChoice(sessionId: string, selection: CrossBackendModelSelection): void {
+    if (this.disposed) return
+    this.pickerChoices.set(sessionId, { selection, open: this.navigation?.from(sessionId) })
+  }
+
+  /** Forget a local choice that never reached the session, unless a newer one replaced it. */
+  clearPickerChoice(sessionId: string, selection?: CrossBackendModelSelection): void {
+    const current = this.pickerChoices.get(sessionId)
+    if (current === undefined) return
+    if (selection === undefined || samePickedTarget(current.selection, selection)) this.pickerChoices.delete(sessionId)
+  }
+
   /** Only this window's stock picker publishes a pending choice. A restored
    * projection or another principal selecting a model must not initiate inference. */
   readonly watchPicker = (sessionId: string, directory: HostObservable<ModelDirectoryState>): (() => void) => {
@@ -214,7 +238,9 @@ export class CrossBackendCoordinator {
         const state = directory.getSnapshot()
         if (state.pending && !sameSelection(previous, state.pending))
           this.pickerChoices.set(sessionId, { selection: state.pending, open: this.navigation?.from(sessionId) })
-        else if (!state.pending && (state.status === 'error' || state.status === 'idle'))
+        // A background catalog refresh after a successful select must not erase
+        // the picker intent before its model/selection event reaches the session.
+        else if (previous && !state.pending && (state.status === 'error' || state.status === 'idle'))
           this.pickerChoices.delete(sessionId)
         previous = state.pending
       })
@@ -473,7 +499,7 @@ export class CrossBackendCoordinator {
     // Restoring its projection here would rewrite it as an ordinary root-session choice.
     if (row?.origin === 'subagent') return
     const picked = this.pickerChoices.get(sessionId)
-    if (picked && sameSelection(picked.selection, projection.next)) this.pickerChoices.delete(sessionId)
+    if (picked && samePickedTarget(picked.selection, projection.next)) this.pickerChoices.delete(sessionId)
     if (sameSelection(observed.lastProjection?.next, projection.next)) return
     const sessionPreset = observed.binding.session.projections.faceOf('agentPreset').getSnapshot()
     const preset = typeof sessionPreset === 'string' ? sessionPreset : row?.projectionValues?.agentPreset
@@ -526,13 +552,13 @@ export class CrossBackendCoordinator {
     if (this.handoffs && row?.blank === false && next.provider !== sourceSelection?.provider) {
       // A destination receiving its first handoff can already be nonblank before
       // lastUsed hydrates. Only a local choice may open the unrouted-history fallback.
-      if (!sameSelection(picked?.selection, next)) return
+      if (!samePickedTarget(picked?.selection, next)) return
     }
 
     this.offerChoice(sessionId, observed, projection, {
       next,
       preset,
-      open: sameSelection(picked?.selection, next) ? picked?.open : undefined,
+      open: samePickedTarget(picked?.selection, next) ? picked?.open : undefined,
       sourceSelection: sourceSelection ?? undefined,
       transition,
     })

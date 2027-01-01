@@ -13,6 +13,7 @@ import { MountedAcpAgentControl } from './AcpAgentControl.ts'
 import type { ComposerDefaults } from '../coordinator/composer-catalog.ts'
 import type { EntryProps } from './native-tool-renderer.ts'
 import type { SessionAccessSource } from './session-action-access.ts'
+import type { AcpComposerAgentControls } from '../data/stores/composer-agent-controls.ts'
 
 export interface AcpSettingsSource {
   subscribe(changed: () => void): () => void
@@ -51,6 +52,8 @@ export interface AcpPermissionRendererOptions {
   readonly nativeStopLabel: () => string
   readonly feedback: Pick<AcpUiFeedback, 'report'>
   readonly defaults: ComposerDefaults
+  /** Per-session shared snapshot store read by the native model menu's Agent options. */
+  readonly agentControlsFor: (sessionId: SessionId) => AcpComposerAgentControls
 }
 
 /** Create the ACP permission slot renderer with stable hooks and transport props. */
@@ -79,6 +82,7 @@ export function createAcpPermissionRenderer(
       nativeStopLabel: options.nativeStopLabel,
       feedback: options.feedback,
       defaults: options.defaults,
+      agentControls: options.agentControlsFor(sessionId),
     } as never)
   }
 }

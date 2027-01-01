@@ -18,9 +18,11 @@ import {
   agentControlLabel,
   agentControlFooter,
   primaryAgentControlGroup,
+  visibleAgentControlSnapshot,
   type AgentControlChoice,
   firstTurnIntentKey,
 } from './agent-session-controls.ts'
+import type { AcpComposerAgentControls } from '../data/stores/composer-agent-controls.ts'
 import type { RemoteStreamFactory } from '@deepseek-ai/dsh-api-gateway/client'
 import { agentSessionStream } from '../data/agent-session-stream.ts'
 import type { AcpUiFeedback } from '../data/feedback.ts'
@@ -48,6 +50,8 @@ type AgentControlProps = Omit<PropsRuntime<'conversation.input.permission'>, 'lo
     readonly nativeStopLabel: () => string
     readonly feedback: Pick<AcpUiFeedback, 'report'>
     readonly sessionAccessSource: SessionAccessSource
+    /** Shared with the native model menu; absent only in isolated component tests. */
+    readonly agentControls?: AcpComposerAgentControls | undefined
   }
 
 /** The renderer owns the composer document even when this package runs in a separate iframe. */
@@ -80,10 +84,10 @@ export function AcpAgentControl({
   defaults,
   feedback,
   sessionAccessSource,
+  agentControls,
 }: AgentControlProps & { page: Document | undefined }): ReactNode {
   const projection = useProjection('modelSelection')
   const supportsPreselection = supportsAcpSessionControls(useProjection('agentPreset'))
-  const expanded = useAgentSettings((state) => state.status === 'ready' && state.value?.expandAgentSettings === true)
   const sessionTitle = useProjection('title')
   const running = useSession((state) => state.running)
   const optionWriteAllowed = useAccess('dshAcp/setAgentSessionOption')
@@ -115,7 +119,6 @@ export function AcpAgentControl({
     null,
   )
   const [readFailed, setReadFailed] = useState(false)
-  const [preferredSetting, setPreferredSetting] = useState<string | undefined>(undefined)
   // Keep the latest transport for re-subscriptions triggered by a real session
   // change, without treating an equivalent per-render service proxy as a new
   // subscription and clearing the visible snapshot on every composer render.
@@ -126,13 +129,13 @@ export function AcpAgentControl({
   const epoch = useRef(0)
   const viewSignal = useRef<AbortController | null>(null)
   const [retry, setRetry] = useState(0)
+  const controlsOwner = useRef<object>({})
   useEffect(() => {
     const current = ++epoch.current
     setOpen(false)
     setBusy(false)
     setError(null)
     setReadFailed(false)
-    setPreferredSetting(undefined)
     setSnapshot(undefined)
     if (selectedProvider === undefined || sessionId === undefined) return
     const abort = new AbortController()
@@ -185,6 +188,17 @@ export function AcpAgentControl({
     )
       return publishReview(selectedProvider, snapshot.approvalReview)
   }, [readFailed, snapshot, sessionId, selectedProvider, publishReview])
+  // The permission control owns the only composer stream. Publish its exact
+  // live or preselected snapshot so native model-menu settings never refetch.
+  useEffect(() => {
+    agentControls?.publish(controlsOwner.current, { snapshot, sessionId, provider: selectedProvider, intentKey })
+  }, [agentControls, snapshot, selectedProvider, sessionId, intentKey])
+  useEffect(
+    () => () => {
+      agentControls?.withdraw(controlsOwner.current)
+    },
+    [agentControls],
+  )
 
   if (selectedProvider === undefined || sessionId === undefined) return null
   if (
@@ -211,17 +225,18 @@ export function AcpAgentControl({
     )
   }
   // The native running projection also locks the small interval before ACP prompt begins.
-  const visibleSnapshot = {
-    ...snapshot,
-    modeWritable: snapshot.modeWritable === true && !running && optionWriteAllowed,
-    editable:
-      snapshot.editable &&
-      !running &&
-      optionWriteAllowed &&
-      (!snapshot.preselection || snapshot.preselectionRevision !== undefined),
-  }
+  const visibleSnapshot = visibleAgentControlSnapshot(snapshot, { running, optionWriteAllowed })
   const groups = agentControlMenuGroups(visibleSnapshot, t, model)
   const primary = primaryAgentControlGroup(groups)
+  // Only permission modes belong in this dropdown. Other Agent settings live in the model menu.
+  // A pending first-turn choice that the Agent withdrew stays clearable even without a mode roster.
+  const hasPreselectionActions =
+    supportsPreselection &&
+    Boolean(snapshot.preselected?.length || intent) &&
+    !running &&
+    optionWriteAllowed &&
+    clearAllowed
+  if (primary === undefined && !hasPreselectionActions) return null
   const label = primary
     ? (primary.choices.find((choice) => choice.current)?.label ?? primary.name)
     : agentControlLabel(snapshot, t)
@@ -269,7 +284,6 @@ export function AcpAgentControl({
   const submit = async (
     action: (signal?: AbortSignal) => Promise<{ ok: true } | { ok: false; error: { message: string } }>,
     preselection?: AgentControlChoice['write'] | null,
-    settingId?: string,
   ): Promise<void> => {
     const current = epoch.current
     // Submitted operations outlive this view; only their local error state is generation-scoped.
@@ -305,7 +319,6 @@ export function AcpAgentControl({
         if (!token || !view?.aborted) reportFailure(result.error.message)
       } else {
         if (intentKey && token) finishFirstTurnIntent(intentKey, token)
-        if (current === epoch.current && (settingId || preselection === null)) setPreferredSetting(settingId)
       }
     } catch (reason) {
       if (!token || !view?.aborted) reportFailure(reason instanceof Error ? reason.message : String(reason))
@@ -331,17 +344,10 @@ export function AcpAgentControl({
     void submit(
       (signal) => remote.setAgentSessionOption(snapshot.preselection ? target : sessionId, item.write, signal),
       snapshot.preselection ? item.write : undefined,
-      item.write.kind === 'config' && primary?.id !== 'config:' + item.write.id ? 'config:' + item.write.id : undefined,
     )
   }
   const actions = []
-  if (
-    supportsPreselection &&
-    (snapshot.preselected?.length || intent) &&
-    !running &&
-    optionWriteAllowed &&
-    clearAllowed
-  ) {
+  if (hasPreselectionActions) {
     actions.push({
       id: 'agent-defaults',
       label: t('agentControlClearPreselection'),
@@ -356,13 +362,11 @@ export function AcpAgentControl({
   }
   return h(AgentSessionMenu, {
     agentIcon: profileIcon(snapshot.profileId, profile),
-    groups,
-    expanded,
+    groups: primary ? [primary] : [],
     primaryGroup: primary,
     pendingIntent: intent !== null,
     actions,
     footer,
-    preferredSetting,
     status,
     unconfirmed,
     label: unconfirmed ? t('agentControlChooseSetting') : label,

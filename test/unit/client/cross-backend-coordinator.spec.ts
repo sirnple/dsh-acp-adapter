@@ -1101,3 +1101,123 @@ describe('cross-backend coordinator', () => {
     stop()
   })
 })
+
+describe('local picker choice tracking', () => {
+  const source = { provider: 'acp-codebuddy', model: 'large' }
+  const target = { provider: 'huawei-maas', model: 'deepseek-v3' }
+
+  function tracked() {
+    const f = fixture({ projection: { lastUsed: source, next: source } })
+    f.routes.set({ providers: [source.provider], switchableProviders: [source.provider], historicalProviders: [] })
+    const begin = vi.fn(async () => {})
+    const coordinator = new CrossBackendCoordinator(f.ctx, f.routes, { begin } as never)
+    return { f, begin, coordinator }
+  }
+
+  it('opens the handoff for an ACP-to-native picker choice and cancels back to the ACP source', async () => {
+    const { f, begin, coordinator } = tracked()
+    const stop = coordinator.start()
+    try {
+      coordinator.recordPickerChoice('session-1', target)
+      f.projection.set({ lastUsed: source, next: target })
+      await vi.waitFor(() => expect(coordinator.getSnapshot().pending?.canHandoff).toBe(true))
+      expect(coordinator.getSnapshot().pending?.ticket).toMatchObject({
+        sourceSelection: source,
+        targetSelection: target,
+      })
+      expect(f.remote.dshAcp.restoreHandoffSource).toHaveBeenCalledExactlyOnceWith('session-1', source, target)
+      expect(f.select).toHaveBeenCalledExactlyOnceWith({ sessionId: 'session-1', ...source })
+      expect(f.sessions.create).not.toHaveBeenCalled()
+      expect(begin).not.toHaveBeenCalled()
+
+      await coordinator.cancel()
+      expect(coordinator.getSnapshot().pending).toBeNull()
+      expect(f.select).toHaveBeenCalledExactlyOnceWith({ sessionId: 'session-1', ...source })
+      expect(f.sessions.create).not.toHaveBeenCalled()
+      expect(begin).not.toHaveBeenCalled()
+    } finally {
+      stop()
+    }
+  })
+
+  it('does not let a cleared picker choice open the handoff for a later remote selection', async () => {
+    const { f, coordinator } = tracked()
+    const stop = coordinator.start()
+    try {
+      coordinator.recordPickerChoice('session-1', target)
+      coordinator.clearPickerChoice('session-1', target)
+      f.projection.set({ lastUsed: source, next: target })
+      await settle()
+      expect(coordinator.getSnapshot().pending).toBeNull()
+      expect(f.remote.dshAcp.restoreHandoffSource).not.toHaveBeenCalled()
+      expect(f.select).not.toHaveBeenCalled()
+      expect(f.sessions.create).not.toHaveBeenCalled()
+    } finally {
+      stop()
+    }
+  })
+
+  it.each(['error', 'idle'] as const)(
+    'keeps a successful picker choice across a later catalog %s refresh',
+    async (status) => {
+      const { f, coordinator } = tracked()
+      const stop = coordinator.start()
+      const directory = observable<{ status: string; pending: Selection | null }>({ status: 'ready', pending: null })
+      const unwatch = coordinator.watchPicker('session-1', directory as never)
+      try {
+        directory.set({ status: 'selecting', pending: target })
+        directory.set({ status: 'ready', pending: null })
+        directory.set({ status, pending: null })
+        f.projection.set({ lastUsed: source, next: target })
+        await vi.waitFor(() => expect(coordinator.getSnapshot().pending?.canHandoff).toBe(true))
+        expect(coordinator.getSnapshot().pending?.ticket.targetSelection).toEqual(target)
+        expect(f.remote.dshAcp.restoreHandoffSource).toHaveBeenCalledExactlyOnceWith('session-1', source, target)
+      } finally {
+        unwatch()
+        stop()
+      }
+    },
+  )
+
+  it('drops the picker choice when an in-flight selection ends in error', async () => {
+    const { f, coordinator } = tracked()
+    const stop = coordinator.start()
+    const directory = observable<{ status: string; pending: Selection | null }>({ status: 'ready', pending: null })
+    const unwatch = coordinator.watchPicker('session-1', directory as never)
+    try {
+      directory.set({ status: 'selecting', pending: target })
+      directory.set({ status: 'error', pending: null })
+      f.projection.set({ lastUsed: source, next: target })
+      await settle()
+      expect(coordinator.getSnapshot().pending).toBeNull()
+      expect(f.remote.dshAcp.restoreHandoffSource).not.toHaveBeenCalled()
+      expect(f.select).not.toHaveBeenCalled()
+      expect(f.sessions.create).not.toHaveBeenCalled()
+    } finally {
+      unwatch()
+      stop()
+    }
+  })
+
+  it('opens the handoff when only the picker choice carries a reasoning effort', async () => {
+    const { f, begin, coordinator } = tracked()
+    const stop = coordinator.start()
+    try {
+      coordinator.recordPickerChoice('session-1', { ...target, reasoningEffort: 'high' })
+      f.projection.set({ lastUsed: source, next: target })
+      await vi.waitFor(() => expect(coordinator.getSnapshot().pending?.canHandoff).toBe(true))
+      expect(coordinator.getSnapshot().pending?.ticket.targetSelection).toEqual(target)
+      expect(f.remote.dshAcp.restoreHandoffSource).toHaveBeenCalledExactlyOnceWith('session-1', source, target)
+      const key = coordinator.getSnapshot().pending!.ticket.key
+      await coordinator.beginHandoff(key, 'en')
+      expect(begin).toHaveBeenCalledExactlyOnceWith(
+        'session-1',
+        { kind: 'begin', id: key, locale: 'en', target },
+        undefined,
+      )
+      expect(coordinator.getSnapshot().pending).toBeNull()
+    } finally {
+      stop()
+    }
+  })
+})

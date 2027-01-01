@@ -56,6 +56,8 @@ vi.mock('@deepseek-ai/dsh-client-ui-primitives/client', async (importOriginal) =
   PermissionIconReadOnlyRegular: () => null,
   PermissionIconWorkspaceWriteMedium: () => null,
   PermissionIconWorkspaceWriteRegular: () => null,
+  IconShieldOutlineMedium: () => null,
+  IconShieldOutlineRegular: () => null,
   IconChevronDownOutlineRegular: nativeIcons.chevron,
   Toast: () => null,
 }))
@@ -183,6 +185,7 @@ import { AcpAgentControl } from '../../../src/client/ui/AcpAgentControl.ts'
 import { AgentSessionMenu } from '../../../src/client/ui/AgentSessionMenu.ts'
 import { AcpOutcomeToast } from '../../../src/client/ui/AcpOutcomeToast.ts'
 import { AcpUiFeedback } from '../../../src/client/data/feedback.ts'
+import { createComposerAgentControls } from '../../../src/client/data/stores/composer-agent-controls.ts'
 import { en, zh } from '../../../src/client/ui/locales.ts'
 
 type Props = ComponentProps<typeof AcpAgentControl>
@@ -544,6 +547,18 @@ it('does not add commands-pending when a first-turn preselection exists without 
   expect(footer.map((entry) => entry.id)).not.toContain('commands-pending')
 })
 
+it('publishes the permission control’s one live snapshot for the native model menu', () => {
+  const controls = createComposerAgentControls()
+  const fixture = setup()
+  render({ ...fixture.props, agentControls: controls })
+  expect(controls.store.getSnapshot()).toMatchObject({
+    sessionId: 'session-source',
+    provider: 'acp-codex',
+    intentKey: expect.stringContaining('session-source'),
+    snapshot: { sessionId: 'session-source', profileId: 'codex', freshness: 'live' },
+  })
+})
+
 it('AgentSessionMenu ignores the deprecated nativeCommands prop and renders no Agent command entry or directory dialog', () => {
   runtime.cursor = 0
   runtime.cells = []
@@ -620,7 +635,7 @@ it('AgentSessionMenu ignores the deprecated nativeCommands prop and renders no A
   expect(chevron?.props.size).toBe(12)
 })
 
-it('keeps the setting-title row when another setting group or an action is available', () => {
+it('keeps only primary permission rows in the left menu and shows the title when an action is available', () => {
   runtime.cursor = 0
   runtime.cells = []
   runtime.effects = []
@@ -664,9 +679,13 @@ it('keeps the setting-title row when another setting group or an action is avail
     return menu.props.children[0]!.props.items
   }
   const withSecondGroup = renderItems({ groups: [primary, secondary] })
-  expect(withSecondGroup.some((item) => item.id === 'setting-title')).toBe(true)
-  expect(withSecondGroup.some((item) => item.id === 'settings-divider')).toBe(true)
+  expect(withSecondGroup.some((item) => item.id === 'setting-title')).toBe(false)
+  expect(withSecondGroup.some((item) => item.id === 'settings-divider')).toBe(false)
+  expect(withSecondGroup.some((item) => item.id === JSON.stringify(['mode', 'mode:plan']))).toBe(true)
+  expect(withSecondGroup.some((item) => item.id === 'setting:config:theme')).toBe(false)
+  expect(withSecondGroup.some((item) => item.id === JSON.stringify(['config:theme', 'config:theme:dark']))).toBe(false)
   const withAction = renderItems({ actions: [{ id: 'reset', label: 'Reset', run: vi.fn() }] })
   expect(withAction.some((item) => item.id === 'setting-title')).toBe(true)
   expect(withAction.some((item) => item.id === 'settings-divider')).toBe(true)
+  expect(withAction.some((item) => item.id === 'action:reset')).toBe(true)
 })

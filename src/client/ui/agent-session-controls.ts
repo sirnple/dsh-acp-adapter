@@ -25,25 +25,26 @@ export type AgentControlTranslate = (key: AcpLocaleKey, params?: Record<string, 
 type Translate = AgentControlTranslate
 
 export type NativePermissionPreset =
-  | 'read-only'
-  | 'workspace-write'
-  | 'auto'
-  | 'danger-full-access'
-  | 'default'
+  'read-only' | 'workspace-write' | 'auto' | 'danger-full-access' | 'default' | 'dont-ask' | 'bypass'
 
 /** Map Agent-reported mode values onto DSH's native permission presets. */
-export function nativePermissionPresetOf(
-  value: string | boolean | undefined,
-): NativePermissionPreset | undefined {
+export function nativePermissionPresetOf(value: string | boolean | undefined): NativePermissionPreset | undefined {
   if (typeof value !== 'string') return undefined
-  switch (value.trim().toLowerCase().replace(/[\s_-]+/g, '')) {
+  switch (
+    value
+      .trim()
+      .toLowerCase()
+      .replace(/[\s_-]+/g, '')
+  ) {
     case 'plan':
     case 'readonly':
+    case 'architect':
       return 'read-only'
     case 'acceptedits':
     case 'workspacewrite':
     case 'code':
     case 'build':
+    case 'agent':
       return 'workspace-write'
     case 'auto':
     case 'autoapprove':
@@ -52,7 +53,9 @@ export function nativePermissionPresetOf(
     case 'bypass':
     case 'bypasspermissions':
     case 'yolo':
+      return 'bypass'
     case 'dontask':
+      return 'dont-ask'
     case 'fullaccess':
     case 'unrestricted':
     case 'dangerfullaccess':
@@ -60,6 +63,7 @@ export function nativePermissionPresetOf(
     case 'default':
     case 'standard':
     case 'ask':
+    case 'alwaysask':
       return 'default'
     default:
       return undefined
@@ -72,10 +76,37 @@ const nativePermissionLabelKeys: Record<NativePermissionPreset, AcpLocaleKey> = 
   auto: 'permissionPresetAuto',
   'danger-full-access': 'permissionPresetFullAccess',
   default: 'permissionPresetDefault',
+  'dont-ask': 'permissionPresetDontAsk',
+  // A bypass switch without a separate full-access choice reads as full access.
+  bypass: 'permissionPresetFullAccess',
+}
+
+const nativePermissionDescriptionKeys: Record<NativePermissionPreset, AcpLocaleKey> = {
+  'read-only': 'permissionPresetReadOnlyDescription',
+  'workspace-write': 'permissionPresetWorkspaceWriteDescription',
+  auto: 'permissionPresetAutoDescription',
+  'danger-full-access': 'permissionPresetFullAccessDescription',
+  default: 'permissionPresetDefaultDescription',
+  'dont-ask': 'permissionPresetDontAskDescription',
+  bypass: 'permissionPresetBypassOnlyDescription',
 }
 
 export function nativePermissionPresetLabel(preset: NativePermissionPreset, t: Translate): string {
   return t(nativePermissionLabelKeys[preset])
+}
+
+/** CodeBuddy reports a bypass switch next to a separate unrestricted choice. */
+export function nativePermissionPresetText(
+  preset: NativePermissionPreset,
+  separateFullAccess: boolean,
+  t: Translate,
+): { readonly label: string; readonly description: string } {
+  if (preset === 'bypass' && separateFullAccess)
+    return { label: t('permissionPresetBypass'), description: t('permissionPresetBypassDescription') }
+  return {
+    label: nativePermissionPresetLabel(preset, t),
+    description: t(nativePermissionDescriptionKeys[preset]),
+  }
 }
 
 export interface AgentControlChoice {
@@ -112,7 +143,8 @@ export function bypassChoice(group: AgentControlGroup | undefined, choice: Agent
   if (!group || (group.kind !== 'mode' && !permissionGroup(group))) return false
   const write = choice?.write
   const value = write?.kind === 'mode' ? write.id : write?.value
-  return value === 'bypass' || value === 'bypassPermissions'
+  const preset = nativePermissionPresetOf(value)
+  return preset === 'bypass' || preset === 'danger-full-access'
 }
 
 /** Promote only a reported permission control or Agent mode. Other custom options stay reachable. */
@@ -121,10 +153,26 @@ export function primaryAgentControlGroup(groups: readonly AgentControlGroup[]): 
   return selectable.find(permissionGroup) ?? selectable.find((group) => group.kind === 'mode')
 }
 
-/** Expanded composer settings keep a usable main menu even for Agents with only custom config. */
-export function expandedAgentControlGroups(groups: readonly AgentControlGroup[], primary?: AgentControlGroup) {
-  const secondary = groups.filter((group) => group.id !== primary?.id && group.choices.length > 0)
-  return primary ? secondary.slice(0, 2) : secondary.length > 1 ? secondary.slice(0, 1) : []
+/** Non-permission Agent settings live in the native model menu, never in the permission dropdown. */
+export function secondaryAgentControlGroups(groups: readonly AgentControlGroup[]): AgentControlGroup[] {
+  const primary = primaryAgentControlGroup(groups)
+  return groups.filter((group) => group.id !== primary?.id && group.choices.length > 0)
+}
+
+/** The live/preselected view both composer menus read. Running turns and denied writes lock every control. */
+export function visibleAgentControlSnapshot(
+  snapshot: AcpAgentSessionSnapshotView,
+  options: { readonly running: boolean; readonly optionWriteAllowed: boolean },
+): AcpAgentSessionSnapshotView {
+  return {
+    ...snapshot,
+    modeWritable: snapshot.modeWritable === true && !options.running && options.optionWriteAllowed,
+    editable:
+      snapshot.editable &&
+      !options.running &&
+      options.optionWriteAllowed &&
+      (!snapshot.preselection || snapshot.preselectionRevision !== undefined),
+  }
 }
 
 /** ACP adapters can model the same switch as a boolean or as an On/Off select. */
@@ -138,26 +186,15 @@ export function showAgentToggleName(group: AgentControlGroup): boolean {
   )
 }
 
-/** The closed composer always reflects the current snapshot. Keep only a group id
- * as a display preference, never a cached value that can survive a reset. */
-export function agentControlSummary(
-  groups: readonly AgentControlGroup[],
-  primary: AgentControlGroup | undefined,
-  inline: readonly AgentControlGroup[],
-  preferredId?: string,
-) {
-  const secondary = groups.filter((group) => group.id !== primary?.id && !inline.includes(group) && group.current)
-  const visible =
-    secondary.find((group) => group.id === preferredId) ??
-    secondary.find((group) =>
-      ['config:speed', 'config:fast_mode', 'config:fast'].includes(normalizeAcpConfigOptionKey(group.id)),
-    ) ??
-    secondary[0]
-  return {
-    visible,
-    more: Math.max(0, secondary.length - 1),
-    details: secondary.map((group) => group.name + ' · ' + group.current),
-  }
+/** Whether a two-choice Agent toggle currently represents its enabled state. */
+export function agentToggleOn(group: AgentControlGroup, choice: AgentControlChoice | undefined): boolean {
+  const write = choice?.write
+  if (write?.kind !== 'config') return false
+  if (typeof write.value === 'boolean') return write.value
+  const label = choice?.label.trim() ?? ''
+  if (/^(?:on|yes|enabled|true|开|开启|启用)$/i.test(label)) return true
+  if (/^(?:off|no|disabled|false|关|关闭|禁用)$/i.test(label)) return false
+  return choice !== undefined && group.choices.findIndex((item) => item.id === choice.id) > 0
 }
 
 /** Recovery can restore only a previously delivered model which this Agent still offers. */
@@ -255,18 +292,21 @@ export function agentControlMenuGroups(
     })
   }
   return groups.map((group) => {
-    if (group.kind !== 'mode' && !permissionGroup(group)) return group
+    if (group.kind !== 'mode' && !permissionGroup(group)) return localizeKnownAgentOption(group, t)
     const presets = group.choices.map((choice) => nativePermissionPresetOf(permissionRawValue(choice)))
     const counts = new Map<NativePermissionPreset, number>()
     for (const preset of presets) {
       if (preset !== undefined) counts.set(preset, (counts.get(preset) ?? 0) + 1)
     }
+    const separateFullAccess = presets.includes('danger-full-access')
     const choices: AgentControlChoice[] = group.choices.map((choice, index) => {
       const preset = presets[index]
       if (preset === undefined || counts.get(preset) !== 1) return choice
+      const text = nativePermissionPresetText(preset, separateFullAccess, t)
       return {
         id: choice.id,
-        label: nativePermissionPresetLabel(preset, t),
+        label: text.label,
+        description: text.description,
         ...(choice.group === undefined ? {} : { group: choice.group }),
         current: choice.current,
         write: choice.write,
@@ -284,6 +324,90 @@ export function agentControlMenuGroups(
   })
 }
 
+type KnownAgentOption =
+  'sandbox' | 'multitask' | 'delegate' | 'context_window' | 'fast' | 'speed' | 'collaboration_mode'
+
+const knownAgentOptionNames: Record<KnownAgentOption, AcpLocaleKey> = {
+  sandbox: 'agentOptionSandbox',
+  multitask: 'agentOptionMultitask',
+  delegate: 'agentOptionDelegate',
+  context_window: 'agentOptionContextWindow',
+  fast: 'agentOptionFastMode',
+  speed: 'agentOptionSpeed',
+  collaboration_mode: 'agentOptionCollaborationMode',
+}
+
+const knownAgentOptionDescriptions: Partial<Record<KnownAgentOption, AcpLocaleKey>> = {
+  sandbox: 'agentOptionSandboxDescription',
+  multitask: 'agentOptionMultitaskDescription',
+  delegate: 'agentOptionDelegateDescription',
+}
+
+function knownAgentOption(id: string): KnownAgentOption | undefined {
+  const key = normalizeAcpConfigOptionKey(id)
+  // CodeBuddy prefixes some settings with its own vendor namespace.
+  switch (key.slice(key.lastIndexOf('/') + 1)) {
+    case 'sandbox':
+      return 'sandbox'
+    case 'multitask':
+      return 'multitask'
+    case 'delegate':
+      return 'delegate'
+    case 'context_window':
+      return 'context_window'
+    case 'fast':
+    case 'fast_mode':
+      return 'fast'
+    case 'speed':
+      return 'speed'
+    case 'collaboration_mode':
+      return 'collaboration_mode'
+    default:
+      return undefined
+  }
+}
+
+function localizedKnownAgentOptionChoice(
+  key: KnownAgentOption,
+  choice: AgentControlChoice,
+  t: Translate,
+): AgentControlChoice {
+  const write = choice.write
+  if (write.kind !== 'config') return choice
+  const value = typeof write.value === 'string' ? write.value.trim().toLowerCase() : write.value
+  if (key === 'sandbox') {
+    const sandboxed =
+      value === true || value === 'true' ? true : value === false || value === 'false' ? false : undefined
+    if (sandboxed !== undefined)
+      return {
+        ...choice,
+        label: t(sandboxed ? 'agentOptionSandboxEnabled' : 'agentOptionSandboxDisabled'),
+        description: t(sandboxed ? 'agentOptionSandboxEnabledDescription' : 'agentOptionSandboxDisabledDescription'),
+      }
+  }
+  if (key === 'speed' && typeof value === 'string') {
+    if (value === 'standard') return { ...choice, label: t('agentOptionSpeedStandard') }
+    if (value === 'fast') return { ...choice, label: t('agentOptionSpeedFast') }
+  }
+  return choice
+}
+
+/** Localize known adapter-reported settings while unknown Agent options keep their own copy. */
+function localizeKnownAgentOption(group: AgentControlGroup, t: Translate): AgentControlGroup {
+  const key = knownAgentOption(group.id.startsWith('config:') ? group.id.slice('config:'.length) : group.id)
+  if (key === undefined) return group
+  const choices = group.choices.map((choice) => localizedKnownAgentOptionChoice(key, choice, t))
+  const descriptionKey = knownAgentOptionDescriptions[key]
+  const description = descriptionKey === undefined ? group.description : t(descriptionKey)
+  return {
+    ...group,
+    name: t(knownAgentOptionNames[key]),
+    ...(description == null ? {} : { description }),
+    current: choices.find((choice) => choice.current)?.label ?? group.current,
+    choices,
+  }
+}
+
 export function agentControlLabel(snapshot: AcpAgentSessionSnapshotView, t: Translate): string {
   const raw = teamModeLabel(snapshot, t('agentControlDefault'))
   const choices = teamModeChoices(snapshot)
@@ -294,10 +418,16 @@ export function agentControlLabel(snapshot: AcpAgentSessionSnapshotView, t: Tran
   const modeOption = acpSelectOption(snapshot.configOptions, 'mode')
   const currentId =
     selected?.id ??
-    (modeOption !== undefined && modeOption.currentValue !== '' ? modeOption.currentValue : snapshot.currentModeId ?? undefined)
+    (modeOption !== undefined && modeOption.currentValue !== ''
+      ? modeOption.currentValue
+      : (snapshot.currentModeId ?? undefined))
   const preset = nativePermissionPresetOf(currentId)
-  const count = preset === undefined ? 0 : choices.filter((choice) => nativePermissionPresetOf(choice.id) === preset).length
-  const label = preset !== undefined && count === 1 ? nativePermissionPresetLabel(preset, t) : raw
+  const count =
+    preset === undefined ? 0 : choices.filter((choice) => nativePermissionPresetOf(choice.id) === preset).length
+  const separateFullAccess =
+    preset !== undefined && choices.some((choice) => nativePermissionPresetOf(choice.id) === 'danger-full-access')
+  const label =
+    preset !== undefined && count === 1 ? nativePermissionPresetText(preset, separateFullAccess, t).label : raw
   return `${t('agentControlTitle')} · ${label}`
 }
 

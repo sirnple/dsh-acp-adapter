@@ -287,3 +287,75 @@ it('decorates only live ACP model fallbacks and retains the native badge, permis
     close()
   }
 })
+
+it('records a root picker choice before the native selection and keeps it on success', async () => {
+  const { ctx, sources, render, close } = pickerSeat()
+  const events: string[] = []
+  const abort = vi.fn()
+  const onMainSelect = vi.fn(() => {
+    events.push('record')
+    return { abort }
+  })
+  const native = vi.fn(async () => {
+    events.push('native')
+    return { ok: true, value: undefined }
+  })
+  const choice = { provider: 'huawei-maas', model: 'deepseek' }
+  try {
+    installMemberModelPickerGuard(
+      ctx as never,
+      { subagentAddress: () => undefined } as never,
+      { backendOf: vi.fn() },
+      vi.fn(),
+      vi.fn(),
+      sources,
+      undefined,
+      onMainSelect,
+    )
+    const select = render({ select: native }).select
+    await expect(select(choice)).resolves.toEqual({ ok: true, value: undefined })
+    expect(events).toEqual(['record', 'native'])
+    expect(onMainSelect).toHaveBeenCalledExactlyOnceWith('member', choice)
+    expect(native).toHaveBeenCalledExactlyOnceWith(choice)
+    expect(abort).not.toHaveBeenCalled()
+  } finally {
+    close()
+  }
+})
+
+it('aborts a recorded root picker choice when the native selection fails or rejects', async () => {
+  const { ctx, sources, render, close } = pickerSeat()
+  const aborts: Array<ReturnType<typeof vi.fn>> = []
+  const onMainSelect = vi.fn(() => {
+    const abort = vi.fn()
+    aborts.push(abort)
+    return { abort }
+  })
+  const native = vi
+    .fn()
+    .mockResolvedValueOnce({ ok: false, error: { message: 'unavailable' } })
+    .mockRejectedValueOnce(new Error('connection lost'))
+  const choice = { provider: 'huawei-maas', model: 'deepseek' }
+  try {
+    installMemberModelPickerGuard(
+      ctx as never,
+      { subagentAddress: () => undefined } as never,
+      { backendOf: vi.fn() },
+      vi.fn(),
+      vi.fn(),
+      sources,
+      undefined,
+      onMainSelect,
+    )
+    const select = render({ select: native }).select
+    await expect(select(choice)).resolves.toEqual({ ok: false, error: { message: 'unavailable' } })
+    expect(aborts[0]).toHaveBeenCalledOnce()
+    await expect(select(choice)).rejects.toThrow('connection lost')
+    expect(aborts[1]).toHaveBeenCalledOnce()
+    expect(aborts[0]).not.toBe(aborts[1])
+    expect(onMainSelect).toHaveBeenCalledTimes(2)
+    expect(onMainSelect).toHaveBeenNthCalledWith(1, 'member', choice)
+  } finally {
+    close()
+  }
+})
