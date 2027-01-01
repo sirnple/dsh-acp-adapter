@@ -5,6 +5,7 @@ import os from 'node:os'
 import fs from 'node:fs'
 import path from 'node:path'
 import { AcpProfileAdapter } from '../../../src/host/composition/profile-adapter.ts'
+import { AcpHostContinuity } from '../../../src/host/composition/host-continuity.ts'
 import { AcpForkHistoryUnverifiedError, AcpForkPreDispatchError } from '../../../src/runtime/session/session-runtime.ts'
 import type { AcpAgentConfig } from '../../../src/domain/session/agent-config.ts'
 import type { AcpProfileRuntime } from '../../../src/host/composition/profile-adapter.ts'
@@ -1412,6 +1413,264 @@ describe('ordinary seeded fork admission', () => {
       expect(await sidecar.readLatestBinding('child' as never)).toBeUndefined()
       expect((await sidecar.readRecoveryState('child' as never))?.kind).toBe('healthy')
     } finally {
+      await sidecar.dispose()
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('forks after a local wrapper path upgrade while still rejecting target environment changes and remote drift', async () => {
+    const { root, sidecar } = await harness()
+    const adapters: AcpProfileAdapter[] = []
+    const localSeam = () => ({ ok: true as const, seam: { localExecution: true } as never })
+    try {
+      const sessions = new Map<string, FixtureSession>()
+      const oldProfile: AcpAgentConfig = {
+        name: 'Antigravity',
+        runtime: 'antigravity',
+        command: 'wrapper-host',
+        args: ['C:/old/agy-acp-proxy.js', 'agy', 'acp'],
+        env: { DSH_ACP_ANTIGRAVITY_ALLOW_DSH_TOOLS: '1' },
+      }
+      const upgradedProfile: AcpAgentConfig = {
+        ...oldProfile,
+        args: ['C:/new/dist/agy-acp-proxy.js', 'agy', 'acp'],
+      }
+      const differentAccountProfile: AcpAgentConfig = {
+        ...upgradedProfile,
+        env: { ...upgradedProfile.env, ACCOUNT_ID: 'other-account' },
+      }
+      const parentMessage = user('parent context before proxy path upgrade')
+      const parent = makeSession(parentMessage)
+      sessions.set('parent', parent)
+      const parentAdapter = new AcpProfileAdapter(
+        'test',
+        () => oldProfile,
+        localSeam(),
+        (id) => sessions.get(id),
+        ledgerFor(sidecar),
+        undefined,
+        runtimeFactory({ starts: 0, forks: 0, prompts: 0 }),
+        sidecar,
+      )
+      adapters.push(parentAdapter)
+      await drain(parentAdapter.stream(request('parent', parentMessage)))
+      const marked = await parentWithReplay(sidecar, 'parent', parent)
+      sessions.set('parent', marked)
+
+      const rejectedMessage = user('fork with changed account env')
+      sessions.set('child-rejected', childFromParent(marked, 'parent', rejectedMessage))
+      const rejectedCounts = { starts: 0, forks: 0, prompts: 0 }
+      const rejectedAdapter = new AcpProfileAdapter(
+        'test',
+        () => differentAccountProfile,
+        localSeam(),
+        (id) => sessions.get(id),
+        ledgerFor(sidecar),
+        undefined,
+        runtimeFactory(rejectedCounts, async () => undefined),
+        sidecar,
+      )
+      adapters.push(rejectedAdapter)
+      await expect(drain(rejectedAdapter.stream(request('child-rejected', rejectedMessage)))).rejects.toMatchObject({
+        code: 'ACP_FORK_UNAVAILABLE',
+      })
+      expect(rejectedCounts).toEqual({ starts: 0, forks: 0, prompts: 0 })
+
+      const remoteMessage = user('fork with wrapper path change on non-local execution host')
+      sessions.set('child-remote', childFromParent(marked, 'parent', remoteMessage))
+      const remoteCounts = { starts: 0, forks: 0, prompts: 0 }
+      const remoteAdapter = new AcpProfileAdapter(
+        'test',
+        () => upgradedProfile,
+        seam(),
+        (id) => sessions.get(id),
+        ledgerFor(sidecar),
+        undefined,
+        runtimeFactory(remoteCounts, async () => undefined),
+        sidecar,
+      )
+      adapters.push(remoteAdapter)
+      await expect(drain(remoteAdapter.stream(request('child-remote', remoteMessage)))).rejects.toMatchObject({
+        code: 'ACP_FORK_UNAVAILABLE',
+      })
+      expect(remoteCounts).toEqual({ starts: 0, forks: 0, prompts: 0 })
+
+      const childMessage = user('fork directly after wrapper path upgrade')
+      sessions.set('child', childFromParent(marked, 'parent', childMessage))
+      const childCounts = { starts: 0, forks: 0, prompts: 0 }
+      const childAdapter = new AcpProfileAdapter(
+        'test',
+        () => upgradedProfile,
+        localSeam(),
+        (id) => sessions.get(id),
+        ledgerFor(sidecar),
+        undefined,
+        runtimeFactory(childCounts, async (parentId) => {
+          expect(parentId).toBe('agent-parent')
+        }),
+        sidecar,
+      )
+      adapters.push(childAdapter)
+      await drain(childAdapter.stream(request('child', childMessage)))
+      expect(childCounts).toEqual({ starts: 0, forks: 1, prompts: 1 })
+      const childBinding = await sidecar.readLatestBinding('child' as never)
+      expect(childBinding?.status).toBe('ok')
+      if (childBinding?.status === 'ok') {
+        expect(childBinding.binding.agentSessionId).toBe('agent-child')
+        expect(childBinding.binding.launchFingerprint.args[0]).toBe('C:/new/dist/agy-acp-proxy.js')
+      }
+    } finally {
+      for (const adapter of adapters.reverse()) await adapter.close()
+      await sidecar.dispose()
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('forks from a cold persisted (archived/unloaded) parent via sessionQuery while rejecting missing or mutated cold parents', async () => {
+    const { root, sidecar } = await harness()
+    const adapters: AcpProfileAdapter[] = []
+    let coldCursor: number | undefined = 3
+    let disposedCount = 0
+    const mockHostRoot = {
+      get(name: string) {
+        if (name !== 'sessionQuery') return undefined
+        return {
+          async observeSession(id: string) {
+            if (id !== 'parent' || coldCursor === undefined) throw new Error('SESSION_QUERY_NOT_FOUND')
+            const cursor = coldCursor
+            return {
+              source: 'prepared' as const,
+              cursor,
+              [Symbol.dispose]() {
+                disposedCount += 1
+              },
+            }
+          },
+        }
+      },
+    } as never
+    try {
+      const sessions = new Map<string, FixtureSession>()
+      const parentMessage = user('archived parent context')
+      const parent = makeSession(parentMessage)
+      sessions.set('parent', parent)
+      const parentAdapter = new AcpProfileAdapter(
+        'test',
+        profile,
+        seam(),
+        (id) => sessions.get(id),
+        ledgerFor(sidecar),
+        undefined,
+        runtimeFactory({ starts: 0, forks: 0, prompts: 0 }),
+        sidecar,
+      )
+      adapters.push(parentAdapter)
+      await drain(parentAdapter.stream(request('parent', parentMessage)))
+      const marked = await parentWithReplay(sidecar, 'parent', parent)
+      // Simulate DSH restart after archiving parent: not loaded in ctx.sessions, still on disk.
+      sessions.delete('parent')
+
+      // 1. Deleted/missing on disk -> rejected.
+      coldCursor = undefined
+      const missingMessage = user('fork when cold parent is missing on disk')
+      sessions.set('child-missing', childFromParent(marked, 'parent', missingMessage))
+      const missingCounts = { starts: 0, forks: 0, prompts: 0 }
+      const missingAdapter = new AcpProfileAdapter(
+        'test',
+        profile,
+        seam(),
+        (id) => sessions.get(id),
+        ledgerFor(sidecar),
+        undefined,
+        runtimeFactory(missingCounts, async () => undefined),
+        sidecar,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        mockHostRoot,
+        new AcpHostContinuity(),
+      )
+      adapters.push(missingAdapter)
+      await expect(drain(missingAdapter.stream(request('child-missing', missingMessage)))).rejects.toMatchObject({
+        code: 'ACP_FORK_UNAVAILABLE',
+      })
+      expect(missingCounts).toEqual({ starts: 0, forks: 0, prompts: 0 })
+
+      // 2. Cold parent exists on disk and cursor is unchanged -> fork succeeds and releases leases.
+      coldCursor = 3
+      const childMessage = user('fork from cold archived parent')
+      sessions.set('child', childFromParent(marked, 'parent', childMessage))
+      const childCounts = { starts: 0, forks: 0, prompts: 0 }
+      const childAdapter = new AcpProfileAdapter(
+        'test',
+        profile,
+        seam(),
+        (id) => sessions.get(id),
+        ledgerFor(sidecar),
+        undefined,
+        runtimeFactory(childCounts, async (parentId) => {
+          expect(parentId).toBe('agent-parent')
+        }),
+        sidecar,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        mockHostRoot,
+        new AcpHostContinuity(),
+      )
+      adapters.push(childAdapter)
+      await drain(childAdapter.stream(request('child', childMessage)))
+      expect(childCounts).toEqual({ starts: 0, forks: 1, prompts: 1 })
+      expect(disposedCount).toBe(2)
+      expect((await sidecar.readLatestBinding('child' as never))?.status).toBe('ok')
+
+      // 3. Cold parent concurrently resumed during fork-intent -> rejected before dispatch.
+      const racedMessage = user('fork while archived parent resumes concurrently')
+      sessions.set('child-raced', childFromParent(marked, 'parent', racedMessage))
+      const racedCounts = { starts: 0, forks: 0, prompts: 0 }
+      const persistRecovery = sidecar.writeRecoveryState.bind(sidecar)
+      sidecar.writeRecoveryState = async (state) => {
+        await persistRecovery(state)
+        if (state.dshSessionId === 'child-raced' && state.cause === 'fork-intent') sessions.set('parent', marked)
+      }
+      const racedAdapter = new AcpProfileAdapter(
+        'test',
+        profile,
+        seam(),
+        (id) => sessions.get(id),
+        ledgerFor(sidecar),
+        undefined,
+        runtimeFactory(racedCounts, async () => undefined),
+        sidecar,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        mockHostRoot,
+        new AcpHostContinuity(),
+      )
+      adapters.push(racedAdapter)
+      await expect(drain(racedAdapter.stream(request('child-raced', racedMessage)))).rejects.toMatchObject({
+        code: 'ACP_FORK_UNAVAILABLE',
+      })
+      expect(racedCounts).toEqual({ starts: 0, forks: 0, prompts: 0 })
+      expect((await sidecar.readRecoveryState('child-raced' as never))?.kind).toBe('healthy')
+    } finally {
+      for (const adapter of adapters.reverse()) await adapter.close()
       await sidecar.dispose()
       fs.rmSync(root, { recursive: true, force: true })
     }

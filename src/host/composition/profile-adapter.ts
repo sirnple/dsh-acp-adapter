@@ -604,6 +604,31 @@ export class AcpProfileAdapter extends LlmAdapter {
     )
   }
 
+  private async observeColdParent(
+    sessionId: string,
+    signal?: AbortSignal,
+  ): Promise<{ readonly cursor: number } | undefined> {
+    const query = this.hostRoot?.get('sessionQuery', false) as
+      | {
+          observeSession?(
+            id: string,
+            options?: { projectionMode?: 'all' | 'none'; signal?: AbortSignal },
+          ): Promise<Disposable & { readonly source: 'live' | 'prepared'; readonly cursor: number }>
+        }
+      | undefined
+    if (typeof query?.observeSession !== 'function') return undefined
+    try {
+      using observation = await query.observeSession(sessionId, {
+        projectionMode: 'none',
+        ...(signal === undefined ? {} : { signal }),
+      })
+      if (observation.source !== 'prepared') return undefined
+      return { cursor: observation.cursor }
+    } catch {
+      return undefined
+    }
+  }
+
   /** Directory-changing native tools require a context-preserving ACP handoff. */
   workingDirectoryChangeDenial(sessionId: string, owner: object): string | undefined {
     const session = this.sessionOf(sessionId)
@@ -2698,7 +2723,9 @@ export class AcpProfileAdapter extends LlmAdapter {
               forkReason = 'parent-binding-mismatch'
             } else if (
               parentBinding.canonicalCwd !== canonicalCwd ||
-              !acpLaunchFingerprintsCompatible(parentBinding.launchFingerprint, currentFingerprint)
+              (!acpLaunchFingerprintsCompatible(parentBinding.launchFingerprint, currentFingerprint) &&
+                (self.executionHost() !== 'local' ||
+                  !acpSessionLaunchCanContinue(parentBinding.launchFingerprint, currentFingerprint)))
             ) {
               forkReason = 'parent-binding-mismatch'
             } else {
@@ -2706,12 +2733,20 @@ export class AcpProfileAdapter extends LlmAdapter {
               // A crash can leave only a send guard. Look up the live parent after
               // both reads because the Host may dispose it during either await.
               const pending = await durableSidecar.hasUncertainDispatch(parentSessionId as never)
-              const parent = self.sessionOf(parentSessionId)
+              let parent = self.sessionOf(parentSessionId)
+              let coldParent =
+                parent === undefined && (parentRecovery === undefined || parentRecovery.kind === 'healthy') && !pending
+                  ? await self.observeColdParent(parentSessionId, options.signal)
+                  : undefined
+              if (coldParent !== undefined) {
+                parent = self.sessionOf(parentSessionId)
+                if (parent !== undefined) coldParent = undefined
+              }
               if (parentRecovery !== undefined && parentRecovery.kind !== 'healthy') {
                 forkReason = 'parent-recovery-required'
-              } else if (parent === undefined) {
+              } else if (parent === undefined && coldParent === undefined) {
                 forkReason = 'parent-binding-unavailable'
-              } else if (parent.facts.turnOpen === true) {
+              } else if (parent?.facts.turnOpen === true) {
                 forkReason = 'parent-not-idle'
               } else if (pending) {
                 forkReason = 'parent-recovery-required'
@@ -2720,8 +2755,9 @@ export class AcpProfileAdapter extends LlmAdapter {
               } else if (typeof runtime.fork !== 'function') {
                 forkReason = 'candidate-not-available'
               } else {
-                const parentOwner = parent.identity ?? parent
-                const parentSeq = parent.seq
+                const parentOwner = parent === undefined ? undefined : (parent.identity ?? parent)
+                const parentSeq = parent?.seq
+                const coldParentCursor = coldParent?.cursor
                 // Head forks use the negotiated native operation. Private positions are needed only for earlier turns.
                 const replay = session?.facts.forkReplay
                 const point =
@@ -2737,12 +2773,16 @@ export class AcpProfileAdapter extends LlmAdapter {
                     self.runtimeForSession(parentSessionId)?.isHistoryForkPointAvailable?.(point) === false
                   )
                     throw new AcpForkPreDispatchError('ACP_FORK_POINT_UNSUPPORTED')
+                  const parentChanged =
+                    parent === undefined
+                      ? current !== undefined
+                      : current === undefined ||
+                        (current.identity ?? current) !== parentOwner ||
+                        current.seq !== parentSeq ||
+                        current.facts.turnOpen ||
+                        self.canonicalCwd(current.workingDirectory) !== parentBinding.canonicalCwd
                   if (
-                    current === undefined ||
-                    (current.identity ?? current) !== parentOwner ||
-                    current.seq !== parentSeq ||
-                    current.facts.turnOpen ||
-                    self.canonicalCwd(current.workingDirectory) !== parentBinding.canonicalCwd ||
+                    parentChanged ||
                     self.models.generationOfSnapshot(snapshotProfile(self.readConfig()))?.id !== generation.id
                   )
                     throw new AcpForkPreDispatchError('ACP_FORK_PRECONDITION_FAILED')
@@ -2763,6 +2803,11 @@ export class AcpProfileAdapter extends LlmAdapter {
                         !isExactForkCut(session, parentSessionId, latest.binding)
                       )
                         throw new AcpForkPreDispatchError('ACP_FORK_PRECONDITION_FAILED')
+                      if (parent === undefined) {
+                        const currentCold = await self.observeColdParent(parentSessionId, options.signal)
+                        if (currentCold === undefined || currentCold.cursor !== coldParentCursor)
+                          throw new AcpForkPreDispatchError('ACP_FORK_PRECONDITION_FAILED')
+                      }
                       assertParentUnchanged()
                       await durableSidecar.writeRecoveryState({
                         dshSessionId: sessionKey as never,
@@ -2780,6 +2825,7 @@ export class AcpProfileAdapter extends LlmAdapter {
                     point,
                     async (messageId) => {
                       assertParentUnchanged()
+                      if (parentOwner === undefined) return undefined
                       const source = self.runtimeForSession(parentSessionId)
                       if (!source || source.idleNativeProcessExited) return undefined
                       if (!source.readCodexForkPrefix || self.runtimeOwners.get(source) !== parentOwner)
@@ -2868,6 +2914,12 @@ export class AcpProfileAdapter extends LlmAdapter {
           }
           if (!forceBlank && !forked && session?.header?.isSeeded === true && session.inheritedEventCount !== 0) {
             await self.releaseRuntime(runtimeKey, runtime)
+            self.log?.('ACP seeded fork unavailable', {
+              dshSessionId: sessionKey,
+              acpProvider: options.provider,
+              operation: 'session-fork',
+              result: forkReason ?? 'unknown',
+            })
             const delegated = session.header.origin === 'subagent'
             throw LlmError.fromFailure({
               message: inheritedForkMessage(hostLocale(self.hostRoot), forkReason, session.header.origin),
