@@ -50,6 +50,49 @@ describe('ACP catalog reasoning metadata', () => {
     expect(info?.efforts.map((effort) => effort.name)).toEqual(['Low', 'High', 'Max'])
   })
 
+  it.each([
+    'thinking_level',
+    'thinking-level',
+    'reasoning_level',
+    'reasoning-level',
+    'thinking_effort',
+    'thinking-effort',
+    'reasoning',
+    'effort',
+    'thinking',
+  ])('maps the vendor reasoning option %s without renaming its values or labels', (id) => {
+    const info = reasoningInfoFromConfigOptions([effortOption('', 'high', id)])
+    expect(info?.efforts.map((effort) => effort.id)).toEqual(['low', 'high', 'max'])
+    expect(info?.efforts.map((effort) => effort.name)).toEqual(['Low', 'High', 'Max'])
+    expect(info?.defaultEffort).toBe('high')
+  })
+
+  it('uses the canonical reasoning option instead of an alias advertised before it', () => {
+    const alias: acp.SessionConfigOption = {
+      id: 'thinking_level',
+      name: 'Thinking alias',
+      type: 'select',
+      currentValue: 'low',
+      options: [
+        { value: 'low', name: 'Low' },
+        { value: 'high', name: 'High' },
+      ],
+    }
+    const canonical: acp.SessionConfigOption = {
+      id: 'reasoning_effort',
+      name: 'Reasoning effort',
+      type: 'select',
+      currentValue: 'max',
+      options: [
+        { value: 'medium', name: 'Medium' },
+        { value: 'max', name: 'Max' },
+      ],
+    }
+    const info = reasoningInfoFromConfigOptions([alias, canonical])
+    expect(info?.efforts.map((effort) => effort.id)).toEqual(['medium', 'max'])
+    expect(info?.defaultEffort).toBe('max')
+  })
+
   it('does not invent reasoning controls for legacy Devin model variants', () => {
     expect(
       reasoningInfoFromConfigOptions([

@@ -32,6 +32,24 @@ interface OptionKey {
 
 type ControlKind = 'mode' | 'model' | 'reasoning'
 
+/** Standard thought-level keys. Vendor aliases must never shadow these when both are advertised. */
+const canonicalReasoningKeys: ReadonlySet<string> = new Set(['thought_level', 'reasoning_effort'])
+
+/** Normalized reasoning keys: the standard two first, then vendor aliases. */
+const reasoningKeys: ReadonlySet<string> = new Set([
+  ...canonicalReasoningKeys,
+  'thinking_level',
+  'reasoning_level',
+  'thinking_effort',
+  'reasoning',
+  'effort',
+  'thinking',
+])
+
+function isCanonicalReasoningKey(key: string): boolean {
+  return canonicalReasoningKeys.has(key)
+}
+
 /** These hints affect presentation only. A vendor category takes precedence over its opaque id. */
 export function acpConfigOptionKind(option: OptionKey): ControlKind | undefined {
   if (option.type !== undefined && option.type !== 'select') return undefined
@@ -39,8 +57,15 @@ export function acpConfigOptionKind(option: OptionKey): ControlKind | undefined 
   if (category === 'model') return 'model'
   const key = category || normalizeAcpConfigOptionKey(option.id)
   if (key === 'mode') return 'mode'
-  if (key === 'thought_level' || key === 'reasoning_effort') return 'reasoning'
+  if (reasoningKeys.has(key)) return 'reasoning'
   return undefined
+}
+
+/** Only canonical thought-level declarations outrank vendor aliases for the reasoning slot. */
+function reasoningPriority(option: OptionKey): number {
+  const category = normalizeAcpConfigOptionKey(option.category ?? '')
+  const id = normalizeAcpConfigOptionKey(option.id)
+  return isCanonicalReasoningKey(category) || isCanonicalReasoningKey(id) ? 0 : 1
 }
 
 /** Find the actual advertised option; writes must retain its exact id and value. */
@@ -48,10 +73,12 @@ export function acpSelectOption<T extends OptionKey>(
   options: readonly T[] | null | undefined,
   kind: ControlKind,
 ): Extract<T, { type: 'select' }> | undefined {
-  return options?.find(
+  const matches = options?.filter(
     (option): option is Extract<T, { type: 'select' }> =>
       option.type === 'select' && acpConfigOptionKind(option) === kind,
   )
+  if (kind !== 'reasoning') return matches?.[0]
+  return matches?.find((option) => reasoningPriority(option) === 0) ?? matches?.[0]
 }
 
 export function isAcpModelOrReasoningOption(option: OptionKey): boolean {

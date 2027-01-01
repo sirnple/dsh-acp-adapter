@@ -100,4 +100,48 @@ describe('Agent compatibility boundaries', () => {
     expect(sameSwitchableAgent('Antigravity ACP Server', 'replacement', antigravity)).toBe(false)
     expect(sameSwitchableAgent(undefined, 'Antigravity ACP Server', antigravity)).toBe(false)
   })
+
+  it('recognizes a proxy-wrapped CodeBuddy launch only with the explicit runtime and exact binary', () => {
+    const harness =
+      'C:\\Users\\dev\\AppData\\Local\\Programs\\DeepSeek Harness\\resources\\app.asar\\dsh\\DeepSeek Harness.exe'
+    const proxy = 'C:\\Users\\dev\\AppData\\Local\\Programs\\DeepSeek Harness\\resources\\external-acp-proxy.js'
+    const bin = 'C:\\Users\\dev\\AppData\\Roaming\\npm\\node_modules\\@tencent-ai\\codebuddy-code\\bin'
+    const wrapped = (binary: string, args?: string[], runtime?: 'codebuddy') => ({
+      command: harness,
+      args: args ?? [proxy, harness, `${bin}\\${binary}`, '--acp'],
+      ...(runtime ? { runtime } : {}),
+    })
+    for (const binary of [
+      'codebuddy',
+      'codebuddy-code',
+      'codebuddy.cmd',
+      'codebuddy.exe',
+      'codebuddy.js',
+      'codebuddy.mjs',
+      'codebuddy.cjs',
+      'CodeBuddy-Code.CMD',
+    ]) {
+      const profile = wrapped(binary, undefined, 'codebuddy')
+      expect(supportsAgentManagedModels(undefined, profile)).toBe(true)
+      expect(sameSwitchableAgent(undefined, 'codebuddy-code', profile)).toBe(true)
+    }
+
+    const withoutRuntime = wrapped('codebuddy')
+    expect(supportsAgentManagedModels(undefined, withoutRuntime)).toBe(false)
+    expect(sameSwitchableAgent(undefined, 'codebuddy-code', withoutRuntime)).toBe(false)
+    const otherBinary = wrapped('other-agent', undefined, 'codebuddy')
+    expect(supportsAgentManagedModels(undefined, otherBinary)).toBe(false)
+    const flagsAfterAcp = wrapped(
+      'codebuddy',
+      [proxy, harness, `${bin}\\codebuddy`, '--acp', '--verbose'],
+      'codebuddy',
+    )
+    expect(supportsAgentManagedModels(undefined, flagsAfterAcp)).toBe(false)
+    const flagBeforeAcp = {
+      command: harness,
+      args: [proxy, harness, `${bin}\\codebuddy`, '--verbose', '--acp'],
+      runtime: 'codebuddy' as const,
+    }
+    expect(supportsAgentManagedModels(undefined, flagBeforeAcp)).toBe(false)
+  })
 })
